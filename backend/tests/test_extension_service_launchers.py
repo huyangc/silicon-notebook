@@ -515,14 +515,12 @@ exit 3
                 pass
 
 
-@pytest.mark.parametrize("target", ["$$", "-- -$$"], ids=["launcher", "group"])
-def test_a_signal_that_cuts_the_reaping_short_does_not_let_the_companion_stop_run_early(tmp_path, target):
+@pytest.mark.parametrize("group", [False, True], ids=["launcher", "group"])
+def test_a_signal_that_cuts_the_reaping_short_does_not_let_the_companion_stop_run_early(tmp_path, group):
     """A third signal lands while the launcher waits for a SIGKILLed child to be
     reaped: `wait` returns early with the child still there. The reaping must go on
-    until the child is gone, and only then are the companions stopped. The harness
-    delays the SIGKILL's effect (a `kill` function: the child dies a second after
-    `kill -9`) and sends the signal in between; the stand-in for the companion stop
-    records whether the child was still alive when it ran."""
+    until the child is gone, and only then are the companions stopped. The test
+    holds the real SIGKILL so the child is still observable after cancellation."""
     stop_state = tmp_path / "stop.state"
     stub = tmp_path / "python-stub"
     stub.write_text(f'''#!/bin/bash
@@ -533,8 +531,9 @@ fi
     stub.chmod(0o755)
     script = tmp_path / "reaping.sh"
     script.write_text(f'''set -euo pipefail
-ROOT_DIR={ROOT}
-PYTHON_BIN={stub}
+ROOT_DIR="{ROOT}"
+PYTHON_BIN="{stub}"
+cd "{tmp_path}"
 source "$ROOT_DIR/scripts/extension_services.sh"
 source "$ROOT_DIR/scripts/launcher_cleanup.sh"
 launcher_install_traps
@@ -542,17 +541,18 @@ START_CLEANUP_GRACE_SECONDS=1
 _SCRIPT_TEST_CLEANUP_POLL_INTERVAL_SECONDS=0.05
 kill() {{
   if [[ "${{1:-}}" == "-9" ]]; then
-    ( trap '' INT TERM HUP; /bin/sleep 1; builtin kill -9 "$2" ) &
-    ( trap '' INT TERM HUP; /bin/sleep 0.3; builtin kill -TERM {target} ) &
+    echo "$2" > kill.requested
     return 0
   fi
   builtin kill "$@"
 }}
+wait() {{ : > wait.entered; builtin wait "$@"; }}
 EXTENSION_SERVICES_RECEIPT={tmp_path}/receipt
 echo started > "$EXTENSION_SERVICES_RECEIPT"
-( trap '' TERM; exec /bin/sleep 60 ) &
+( trap '' TERM; : > child.ready; exec /bin/sleep 60 ) &
 BACKEND_PID=$!
 echo "$BACKEND_PID" > {tmp_path}/child.pid
+while [[ ! -f child.ready ]]; do /bin/sleep 0.01; done
 kill -TERM $$
 exit 3
 ''')
@@ -560,6 +560,24 @@ exit 3
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                           preexec_fn=default_launcher_signals, start_new_session=True) as process:
         try:
+            wait_until((tmp_path / "wait.entered").exists)
+            assert (tmp_path / "kill.requested").exists(), "child exited before SIGKILL was requested"
+            child_pid = int((tmp_path / "child.pid").read_text())
+            assert int((tmp_path / "kill.requested").read_text()) == child_pid
+
+            # The marker precedes the builtin by one shell command. Re-signal so
+            # a TERM delivered in that gap also reaches the subsequent wait.
+            # Bash may defer TERM inside its original trap; either way, the
+            # companion stop must only observe the child after the real KILL.
+            for _ in range(3):
+                (os.killpg if group else os.kill)(process.pid, signal.SIGTERM)
+                try:
+                    process.wait(timeout=0.1)
+                except subprocess.TimeoutExpired:
+                    continue
+                observed = stop_state.read_text().strip() if stop_state.exists() else "stop did not finish"
+                pytest.fail(f"launcher exited before its child was killed (companion stop: {observed})")
+            os.kill(child_pid, signal.SIGKILL)
             assert process.wait(timeout=LIFECYCLE_CAP_SECONDS) == 143
             assert stop_state.read_text().strip() == "dead"
         finally:
