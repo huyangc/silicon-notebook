@@ -268,14 +268,17 @@ export function HomeCircuitsView({
     setOutcome("");
     setLoadingPersonal(true);
     setLoadingGroups(true);
+    if (shared && activeGroupId) setLoadingGroupItems(true);
     setReloadTick((tick) => tick + 1);
   }
   useEffect(() => {
     if (manualRefresh && !loading) {
       setManualRefresh(false);
-      setOutcome(personalError || groupsError || groupError ? "部分内容刷新失败" : "已刷新");
+      if (error) setOutcome("刷新失败");
+      else if (personalError || groupsError || groupError) setOutcome("部分失败");
+      else setOutcome("已刷新");
     }
-  }, [loading, manualRefresh, personalError, groupsError, groupError]);
+  }, [loading, manualRefresh, error, personalError, groupsError, groupError]);
   useEffect(() => {
     if (!outcome) return;
     const timer = window.setTimeout(() => setOutcome(""), 2400);
@@ -297,10 +300,13 @@ export function HomeCircuitsView({
     const open = <a className="home-circuit-open-pill" href={href}><ExternalLink size={12} aria-hidden="true" />在画布中打开</a>;
     if (!cards) return (
       <div role="row" className="notebook-list-row" key={project.id}>
-        <div role="cell" className="home-circuit-list-title"><a href={href}>{name}</a> {publicBadge}</div>
-        {shared && <div role="cell">{author}</div>}
-        <div role="cell">{date}</div>
-        <div role="cell">{open}</div>
+        <div role="cell" className="home-circuit-list-title">
+          <div className="home-circuit-list-title-row"><a href={href}>{name}</a>{publicBadge}</div>
+          {shared && project.description && <small>{project.description}</small>}
+        </div>
+        {shared && <div role="cell" className="home-circuit-list-cell">{author}</div>}
+        <div role="cell" className="home-circuit-list-cell">{date}</div>
+        <div role="cell" className="home-circuit-list-cell">{open}</div>
       </div>
     );
     const previewPath = shared
@@ -351,11 +357,13 @@ export function HomeCircuitsView({
         </a>}
         {rows}
       </div> : <div role="table" aria-label="电路列表" className="notebook-list home-circuit-list" data-shared={shared}>
-        <div role="row" className="notebook-list-header">
-          <span role="columnheader">名称</span>{shared && <span role="columnheader">作者</span>}
-          <span role="columnheader">更新时间</span><span role="columnheader">操作</span>
+        <div role="rowgroup">
+          <div role="row" className="notebook-list-header">
+            <span role="columnheader">名称</span>{shared && <span role="columnheader">作者</span>}
+            <span role="columnheader">更新时间</span><span role="columnheader">操作</span>
+          </div>
         </div>
-        {rows}
+        <div role="rowgroup">{rows}</div>
       </div>}
       <Pagination page={page.page} pageSize={page.pageSize} total={page.total} onPage={page.setPage} label="电路分页" />
     </>;
@@ -363,7 +371,10 @@ export function HomeCircuitsView({
 
   return (
     <section className="home-circuits-section">
-      {toolbarTarget ? createPortal(toolbar, toolbarTarget) : toolbar}
+      {toolbarTarget === undefined && (
+        <div className="library-actions home-circuits-fallback-toolbar">{toolbar}</div>
+      )}
+      {toolbarTarget && createPortal(toolbar, toolbarTarget)}
       <div className="collection-title">
         <h1>我的电路库</h1>
         <p>{query && !error && !scopeLoading ? `找到 ${page.total} 个匹配的电路` : "浏览你的云端电路、群组共享电路和公共电路库。"}</p>

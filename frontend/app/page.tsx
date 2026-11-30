@@ -5276,7 +5276,7 @@ export default function Home() {
                 </button>
               )}
             </div>
-            <div className="library-actions" ref={homeTab === "circuits" ? setCircuitToolbarTarget : undefined}>
+            <div className="library-actions" ref={setCircuitToolbarTarget}>
               {(homeTab === "notebooks" || !homeCircuitsAvailable) && (
                 <>
                   <div className={`collection-search ${notebookCollection.searchQuery ? "search-open" : ""}`}>

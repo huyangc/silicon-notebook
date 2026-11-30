@@ -5,13 +5,14 @@ import postcss from "postcss";
 import ts from "typescript";
 import { parseModule } from "../../test-support/semantic-source.mjs";
 
-const [view, css] = await Promise.all([
+const [view, toolbar, css] = await Promise.all([
   parseModule("home-circuits-view.tsx"),
+  parseModule("home-circuits-toolbar.tsx"),
   readFile(new URL("../../app/globals.css", import.meta.url), "utf8"),
 ]);
 const stylesheet = postcss.parse(css);
 
-function classesInView() {
+function classesInModule(source) {
   const classes = new Set();
   function add(classList) {
     for (const token of classList.split(/\s+/).filter(Boolean)) classes.add(token);
@@ -36,7 +37,7 @@ function classesInView() {
     if (ts.isJsxAttribute(node) && node.name.getText() === "className") collect(node.initializer);
     ts.forEachChild(node, visit);
   }
-  visit(view);
+  visit(source);
   return classes;
 }
 
@@ -57,11 +58,11 @@ test("home circuit classes have styles and keep drawer presentation independent"
   stylesheet.walkRules((rule) => {
     for (const match of rule.selector.matchAll(/\.([\w-]+)/g)) styled.add(match[1]);
   });
-  const used = classesInView();
-  assert.ok(used.has("home-circuits-section"));
-  for (const token of used) {
-    assert.ok(styled.has(token), `Missing style for .${token}`);
-    assert.doesNotMatch(token, /^circuit-lib-(bar|pill|card)$/);
+  for (const source of [view, toolbar]) {
+    for (const token of classesInModule(source)) {
+      assert.doesNotMatch(token, /^circuit-lib-/);
+      assert.ok(styled.has(token), `Missing style for .${token}`);
+    }
   }
 });
 

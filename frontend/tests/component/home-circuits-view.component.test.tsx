@@ -52,6 +52,18 @@ function selectScope(name: RegExp) {
   fireEvent.click(screen.getByRole("tab", { name }));
 }
 
+it("waits for the toolbar target and mounts the controls inside it", async () => {
+  const props = { isSystemAdmin: false, onOpenGroups: vi.fn() };
+  const { container, rerender } = render(<HomeCircuitsView {...props} toolbarTarget={null} />);
+  await screen.findByRole("heading", { name: "Alpha" });
+  expect(within(container).queryByRole("searchbox")).toBeNull();
+
+  const target = document.createElement("div");
+  rerender(<HomeCircuitsView {...props} toolbarTarget={target} />);
+  expect(target).toContainElement(within(target).getByRole("searchbox"));
+  expect(within(container).queryByRole("searchbox")).toBeNull();
+});
+
 it("opens the canvas from the leading create card, project card and list row", async () => {
   mount();
   const heading = await screen.findByRole("heading", { name: "Alpha" });
@@ -142,7 +154,17 @@ it("switches groups and public libraries, preserves deep links, and searches aut
   selectScope(/公共电路库/);
   await screen.findByRole("heading", { name: "公开电路" });
   fireEvent.click(screen.getByRole("button", { name: "列表视图" }));
-  for (const label of ["名称", "作者", "更新时间", "操作", "Lin", "公共"]) expect(screen.getByText(label)).toBeVisible();
+  const table = screen.getByRole("table", { name: "电路列表" });
+  const groups = within(table).getAllByRole("rowgroup");
+  expect(groups).toHaveLength(2);
+  const header = within(groups[0]).getByRole("row");
+  expect(within(header).getAllByRole("columnheader").map(cell => cell.textContent))
+    .toEqual(["名称", "作者", "更新时间", "操作"]);
+  const row = within(groups[1]).getByRole("row");
+  const title = within(row).getByRole("cell", { name: /公开电路/ });
+  expect(within(title).getByText("公共")).toBeVisible();
+  expect(within(title).getByText(shared.description)).toBeVisible();
+  expect(within(row).getByRole("cell", { name: "Lin" })).toBeVisible();
 });
 
 it("keeps group libraries accessible after a personal request fails and retries the failure", async () => {
@@ -177,6 +199,25 @@ it("disables manual refresh until the response arrives and clears its success fe
     act(() => vi.runOnlyPendingTimers());
     expect(screen.getByRole("button", { name: "刷新" })).toBeEnabled();
     expect(screen.queryByText("已刷新")).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it.each([
+  [["projects"], "刷新失败"],
+  [["notebook/groups"], "部分失败"],
+  [["projects", "notebook/groups"], "刷新失败"],
+] as const)("reports refresh failures for %j and clears the feedback", async (paths, label) => {
+  mount();
+  await screen.findByRole("heading", { name: "Alpha" });
+  for (const path of paths) responses.set(path, async () => { throw new Error("unavailable"); });
+  vi.useFakeTimers();
+  try {
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "刷新" })); });
+    expect(screen.getByRole("button", { name: label })).toBeEnabled();
+    act(() => vi.runOnlyPendingTimers());
+    expect(screen.getByRole("button", { name: "刷新" })).toBeEnabled();
   } finally {
     vi.useRealTimers();
   }
