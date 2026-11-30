@@ -116,6 +116,9 @@ const DIRECT_READ_ALLOWLIST = new Set([
   // 1024/768/375 宽下横向溢出到 1102px。jsdom 不做 grid/flex 布局(rect 恒为 0),样式表
   // 是唯一诚实的输入。
   "tests/guards/app-shell-column-guard.test.mjs",
+  // PostCSS checks the circuit collection's rail and local list scrolling.
+  // Component class names come from the shared TypeScript AST reader.
+  "tests/guards/home-circuits-layout-guard.test.mjs",
   // 同上,只读 globals.css:断言图谱分析诊断数据里的表在自己的 `.kg-analysis-table-scroll`
   // 里横向滚动、诊断区不被子元素撑宽。这条守卫存在的理由是一个真实缺陷——375 宽下「合并
   // 收敛率」表比面板宽,整个面板能横向滚约 120px(收起状态也一样)。jsdom 不做布局,样式表

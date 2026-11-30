@@ -680,6 +680,7 @@ export default function Home() {
   const [homeCanvasAvailable, setHomeCanvasAvailable] = useState(false);
   const [homeCircuitsAvailable, setHomeCircuitsAvailable] = useState(false);
   const [homeTab, setHomeTab] = useState<"notebooks" | "circuits">("notebooks");
+  const [circuitToolbarTarget, setCircuitToolbarTarget] = useState<HTMLDivElement | null>(null);
   useEffect(() => {
     if (!currentUser) {
       setHomeCanvasAvailable(false);
@@ -5275,12 +5276,8 @@ export default function Home() {
                 </button>
               )}
             </div>
-            <div className="library-actions">
-              {homeTab === "circuits" ? (
-                <a className="new-pill home-canvas-cta" href="/canvas">
-                  <CircuitBoard size={15} aria-hidden="true" /> 打开电路画布
-                </a>
-              ) : (
+            <div className="library-actions" ref={homeTab === "circuits" ? setCircuitToolbarTarget : undefined}>
+              {(homeTab === "notebooks" || !homeCircuitsAvailable) && (
                 <>
                   <div className={`collection-search ${notebookCollection.searchQuery ? "search-open" : ""}`}>
                     <button className="icon-button" title="搜索">⌕</button>
@@ -5327,6 +5324,7 @@ export default function Home() {
 
           {homeTab === "circuits" && homeCircuitsAvailable ? (
             <HomeCircuitsView
+              toolbarTarget={circuitToolbarTarget}
               isSystemAdmin={currentUser.role === "admin"}
               onOpenGroups={() => showGroups({}, "push")}
             />
