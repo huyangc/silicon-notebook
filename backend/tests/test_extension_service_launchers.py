@@ -546,14 +546,20 @@ kill() {{
   fi
   builtin kill "$@"
 }}
-wait() {{ : > wait.entered; builtin wait "$@"; }}
+wait() {{
+  if [[ -f wait.entered ]]; then : > wait.retried; else : > wait.entered; fi
+  # Bash 3.2 can defer a trapped signal with "builtin wait"; use the same
+  # interruptible wait as the launcher while bypassing this test wrapper.
+  command wait "$@"
+}}
 EXTENSION_SERVICES_RECEIPT={tmp_path}/receipt
 echo started > "$EXTENSION_SERVICES_RECEIPT"
 ( trap '' TERM; : > child.ready; exec /bin/sleep 60 ) &
 BACKEND_PID=$!
 echo "$BACKEND_PID" > {tmp_path}/child.pid
 while [[ ! -f child.ready ]]; do /bin/sleep 0.01; done
-kill -TERM $$
+# Use a different initial signal: bash may defer TERM inside its own TERM trap.
+kill -HUP $$
 exit 3
 ''')
     with subprocess.Popen(["/bin/bash", str(script)], env={"PATH": "/usr/bin:/bin", **BYTECODE_ENV},
@@ -565,20 +571,17 @@ exit 3
             child_pid = int((tmp_path / "child.pid").read_text())
             assert int((tmp_path / "kill.requested").read_text()) == child_pid
 
-            # The marker precedes the builtin by one shell command. Re-signal so
-            # a TERM delivered in that gap also reaches the subsequent wait.
-            # Bash may defer TERM inside its original trap; either way, the
-            # companion stop must only observe the child after the real KILL.
-            for _ in range(3):
+            def interrupt_until_retry():
+                if (tmp_path / "wait.retried").exists():
+                    return True
+                assert process.poll() is None, "launcher exited before retrying the interrupted wait"
+                # Re-send if the first TERM landed between the marker and builtin wait.
                 (os.killpg if group else os.kill)(process.pid, signal.SIGTERM)
-                try:
-                    process.wait(timeout=0.1)
-                except subprocess.TimeoutExpired:
-                    continue
-                observed = stop_state.read_text().strip() if stop_state.exists() else "stop did not finish"
-                pytest.fail(f"launcher exited before its child was killed (companion stop: {observed})")
+                return False
+
+            wait_until(interrupt_until_retry)
             os.kill(child_pid, signal.SIGKILL)
-            assert process.wait(timeout=LIFECYCLE_CAP_SECONDS) == 143
+            assert process.wait(timeout=LIFECYCLE_CAP_SECONDS) == 129
             assert stop_state.read_text().strip() == "dead"
         finally:
             try:
