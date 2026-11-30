@@ -233,6 +233,10 @@ python scripts/migrate_legacy_model_env.py --env .env \
 环境变量:`PYTHON_BIN` `HOST`(默认 127.0.0.1) `PORT`(默认 8000) `LOG_FILE` `START_TIMEOUT_SECONDS`(默认 1800)。
 例:换端口 `PORT=8001 scripts/backend.sh start`。
 
+### `npm run restart` —— 重启生产服务
+
+在仓库根运行 `npm run restart` 可重启生产服务。它按顺序执行 `npm run stop` 和 `npm run start`，停止命令成功后才会启动。
+
 ### `dev.sh` —— 前后端一起跑(前台开发)
 ```bash
 scripts/dev.sh                # 默认 backend(:8000)+ frontend(:3000),Ctrl+C 一起停

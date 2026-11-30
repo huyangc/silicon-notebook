@@ -264,6 +264,9 @@ npm run start
 
 # 停止前后端(可从任意终端执行,无需回到 start 进程 Ctrl-C)
 npm run stop
+
+# 重启生产服务（停止成功后再启动）
+npm run restart
 ```
 
 `npm run start` 调用 `scripts/prod.sh`:先用

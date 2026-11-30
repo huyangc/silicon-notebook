@@ -76,6 +76,9 @@ Development and production both use PostgreSQL. See [Deployment and configuratio
 ```bash
 npm run start
 npm run stop
+
+# Restart production services after a successful stop
+npm run restart
 ```
 
 Production uses one backend worker because model scheduling and cancellation state are process-local. Logs are written under `.local/logs/`; verify `/api/ready` after startup. For offline deployment bundles, run `bash scripts/pack.sh` and follow [packaging/DEPLOY.md](./packaging/DEPLOY.md).
