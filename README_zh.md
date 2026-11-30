@@ -76,6 +76,9 @@ npm run dev
 ```bash
 npm run start
 npm run stop
+
+# 重启生产服务（停止成功后再启动）
+npm run restart
 ```
 
 生产模式使用单个后端 worker，因为模型调度与取消状态位于进程内。日志写入 `.local/logs/`，启动后应检查 `/api/ready`。离线部署可先运行 `bash scripts/pack.sh`，再按 [packaging/DEPLOY.md](./packaging/DEPLOY.md) 操作。

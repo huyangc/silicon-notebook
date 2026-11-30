@@ -326,6 +326,9 @@ npm run start
 
 # Stop both services (from any terminal — no need to Ctrl-C the start process)
 npm run stop
+
+# Restart production services after a successful stop
+npm run restart
 ```
 
 `npm run start` runs `scripts/prod.sh`: it first installs the hash-locked backend dependencies
