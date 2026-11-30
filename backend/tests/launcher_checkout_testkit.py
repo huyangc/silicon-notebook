@@ -106,6 +106,11 @@ if [[ " ${TERM_EXITS:-} " == *" $1 "* ]]; then
 elif [[ " ${TERM_IGNORED:-} " == *" $1 "* ]]; then
   trapped=1; trap ': > "$FAKE_ROOT/$1.term"' TERM; trap '' HUP
 fi
+# The tests send Ctrl-C to the entire group to exercise the launcher's TERM
+# forwarding. Keep these fakes alive to record that TERM even under Bash 5.2.
+if [[ -n "$trapped" ]]; then
+  trap '' INT
+fi
 # Record whether the UI plugin sync had finished when this child started.
 [[ -f "$FAKE_ROOT/sync.done" ]] && : > "$FAKE_ROOT/$1.after-sync"
 # Publish the pid file by rename so a reader never sees it created but still empty.
