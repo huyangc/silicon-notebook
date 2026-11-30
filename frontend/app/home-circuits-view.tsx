@@ -1,19 +1,25 @@
 "use client";
 
+import { createPortal } from "react-dom";
+import { HomeCircuitsToolbar, type CircuitSortMode, type CircuitViewMode } from "./home-circuits-toolbar";
+import { Pagination } from "./Pagination";
+import { cardTone, NOTEBOOK_COLLECTION_PAGE_SIZE } from "./notebook-collection-section";
+import { useClientPagination } from "./use-client-pagination";
 import Image from "next/image";
-import { CircuitBoard, ExternalLink, Globe, RefreshCw, Users } from "lucide-react";
+import { CircuitBoard, ExternalLink, Globe, Users } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { requestCanvasBlob, requestCanvasJson } from "./api-client";
 import { toUserMessage } from "./errors";
 
 type CircuitsScope = "personal" | "groups" | "public";
 
-interface PersonalCircuitSummary {
+interface CircuitSummary {
   id: string;
   name: string;
   updatedAt: string;
-  revision: number;
-  favorite?: boolean;
+  revision?: number;
+  authorName?: string;
+  description?: string;
 }
 
 interface CanvasGroupSummary {
@@ -28,15 +34,9 @@ interface CanvasGroupSummary {
   approvedComponentCount: number;
 }
 
-interface GroupCircuitSummary {
-  id: string;
-  groupId?: string;
-  authorId: string;
-  authorName: string;
-  name: string;
-  description: string;
-  status: string;
-  updatedAt: string;
+function timestamp(value: string): number {
+  const time = Date.parse(value);
+  return Number.isFinite(time) ? time : Number.MIN_SAFE_INTEGER;
 }
 
 function formatCircuitTime(value: string): string {
@@ -71,14 +71,14 @@ function CircuitThumb({ previewPath, alt }: { previewPath: string; alt: string }
 
   if (!url) {
     return (
-      <div className="circuit-lib-thumb-placeholder">
+      <div className="home-circuit-thumb-placeholder">
         <CircuitBoard size={26} aria-hidden="true" />
       </div>
     );
   }
   return (
     <Image
-      className="circuit-lib-thumb-img"
+      className="home-circuit-thumb-img"
       src={url}
       alt={alt}
       width={320}
@@ -91,16 +91,19 @@ function CircuitThumb({ previewPath, alt }: { previewPath: string; alt: string }
 export function HomeCircuitsView({
   isSystemAdmin,
   onOpenGroups,
+  toolbarTarget,
 }: {
+  toolbarTarget?: HTMLElement | null;
   isSystemAdmin: boolean;
   onOpenGroups: () => void;
 }) {
   const [scope, setScope] = useState<CircuitsScope>("personal");
-  const [personalProjects, setPersonalProjects] = useState<PersonalCircuitSummary[]>([]);
+  const [personalProjects, setPersonalProjects] = useState<CircuitSummary[]>([]);
   const [groups, setGroups] = useState<CanvasGroupSummary[]>([]);
   const [selectedPrivateGroupId, setSelectedPrivateGroupId] = useState("");
   const [selectedPublicGroupId, setSelectedPublicGroupId] = useState("");
-  const [groupProjects, setGroupProjects] = useState<GroupCircuitSummary[]>([]);
+  const [groupProjects, setGroupProjects] = useState<CircuitSummary[]>([]);
+  const [loadedGroupId, setLoadedGroupId] = useState("");
   const [loadingPersonal, setLoadingPersonal] = useState(true);
   const [loadingGroups, setLoadingGroups] = useState(true);
   const [loadingGroupItems, setLoadingGroupItems] = useState(false);
@@ -108,6 +111,11 @@ export function HomeCircuitsView({
   const [groupsError, setGroupsError] = useState("");
   const [groupError, setGroupError] = useState("");
   const [reloadTick, setReloadTick] = useState(0);
+  const [viewMode, setViewMode] = useState<CircuitViewMode>("grid");
+  const [sortMode, setSortMode] = useState<CircuitSortMode>("recent");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [manualRefresh, setManualRefresh] = useState(false);
+  const [outcome, setOutcome] = useState("");
   const baseSeqRef = useRef(0);
   const groupSeqRef = useRef(0);
 
@@ -137,7 +145,7 @@ export function HomeCircuitsView({
     setPersonalError("");
     setGroupsError("");
     const [projOutcome, groupsOutcome] = await Promise.allSettled([
-      requestCanvasJson<{ projects: PersonalCircuitSummary[] }>("projects", {
+      requestCanvasJson<{ projects: CircuitSummary[] }>("projects", {
         tag: "home-circuits-personal",
       }),
       requestCanvasJson<{ groups: CanvasGroupSummary[] }>("notebook/groups", {
@@ -189,16 +197,20 @@ export function HomeCircuitsView({
 
   useEffect(() => {
     void loadBase();
+    const seq = baseSeqRef.current;
+    return () => { baseSeqRef.current = seq + 1; };
   }, [loadBase, reloadTick]);
 
   useEffect(() => {
     if (scope === "personal") {
+      setLoadedGroupId("");
       setGroupProjects([]);
       setGroupError("");
       setLoadingGroupItems(false);
       return;
     }
     if (!activeGroupId) {
+      setLoadedGroupId("");
       setGroupProjects([]);
       setGroupError("");
       setLoadingGroupItems(false);
@@ -207,7 +219,7 @@ export function HomeCircuitsView({
     const seq = ++groupSeqRef.current;
     setLoadingGroupItems(true);
     setGroupError("");
-    requestCanvasJson<{ projects: GroupCircuitSummary[] }>(
+    requestCanvasJson<{ projects: CircuitSummary[] }>(
       `notebook/groups/${encodeURIComponent(activeGroupId)}/projects?status=approved`,
       { tag: "home-circuits-group-projects" },
     )
@@ -221,274 +233,178 @@ export function HomeCircuitsView({
         setGroupError(toUserMessage(err, "加载该群组的电路工程失败。"));
       })
       .finally(() => {
-        if (groupSeqRef.current === seq) setLoadingGroupItems(false);
+        if (groupSeqRef.current === seq) {
+          setLoadedGroupId(activeGroupId);
+          setLoadingGroupItems(false);
+        }
       });
+    return () => { groupSeqRef.current = seq + 1; };
   }, [scope, activeGroupId, reloadTick]);
+
+  const shared = scope !== "personal";
+  const scopeGroups = scope === "public" ? publicGroups : privateGroups;
+  const awaitingGroup = shared && !!activeGroup && loadedGroupId !== activeGroupId;
+  const loading = loadingPersonal || loadingGroups || loadingGroupItems || awaitingGroup;
+  const error = shared ? groupsError || (!awaitingGroup && groupError) : personalError;
+  const scopeLoading = shared ? loadingGroups || loadingGroupItems || awaitingGroup : loadingPersonal;
+  const query = searchQuery.trim().toLocaleLowerCase();
+  const projects = useMemo(() => {
+    const source = shared ? groupProjects : personalProjects;
+    return source.filter((project) => {
+      const fields = shared
+        ? [project.name, project.authorName, project.description]
+        : [project.name];
+      return fields.some((field) => (field || "").toLocaleLowerCase().includes(query));
+    }).sort((a, b) => sortMode === "name"
+      ? (a.name || "未命名电路").localeCompare(b.name || "未命名电路", "zh-CN")
+      : timestamp(b.updatedAt) - timestamp(a.updatedAt));
+  }, [shared, groupProjects, personalProjects, query, sortMode]);
+  const page = useClientPagination(projects, NOTEBOOK_COLLECTION_PAGE_SIZE,
+    JSON.stringify([scope, shared && activeGroupId, searchQuery, sortMode, viewMode]));
+  const groupHref = `/canvas/?group=${encodeURIComponent(activeGroupId)}`;
+
+  function refresh() {
+    setManualRefresh(true);
+    setOutcome("");
+    setLoadingPersonal(true);
+    setLoadingGroups(true);
+    setReloadTick((tick) => tick + 1);
+  }
+  useEffect(() => {
+    if (manualRefresh && !loading) {
+      setManualRefresh(false);
+      setOutcome(personalError || groupsError || groupError ? "部分内容刷新失败" : "已刷新");
+    }
+  }, [loading, manualRefresh, personalError, groupsError, groupError]);
+  useEffect(() => {
+    if (!outcome) return;
+    const timer = window.setTimeout(() => setOutcome(""), 2400);
+    return () => window.clearTimeout(timer);
+  }, [outcome]);
+
+  const toolbar = <HomeCircuitsToolbar searchQuery={searchQuery} onSearchChange={setSearchQuery}
+    viewMode={viewMode} onViewModeChange={setViewMode} sortMode={sortMode} onSortModeChange={setSortMode}
+    loading={loading} refreshLabel={outcome} onRefresh={refresh} />;
+  const publicBadge = scope === "public" && <span className="group-chip">公共</span>;
+  const cards = viewMode === "grid";
+  const Title = shared ? "h3" : "h2";
+  const rows = page.pageItems.map((project, index) => {
+    const id = encodeURIComponent(project.id);
+    const href = shared ? `${groupHref}&groupProject=${id}` : `/canvas/?project=${id}`;
+    const name = project.name || "未命名电路";
+    const author = project.authorName || "未知";
+    const date = formatCircuitTime(project.updatedAt) || "未知";
+    const open = <a className="home-circuit-open-pill" href={href}><ExternalLink size={12} aria-hidden="true" />在画布中打开</a>;
+    if (!cards) return (
+      <div role="row" className="notebook-list-row" key={project.id}>
+        <div role="cell" className="home-circuit-list-title"><a href={href}>{name}</a> {publicBadge}</div>
+        {shared && <div role="cell">{author}</div>}
+        <div role="cell">{date}</div>
+        <div role="cell">{open}</div>
+      </div>
+    );
+    const previewPath = shared
+      ? `notebook/groups/${encodeURIComponent(activeGroupId)}/projects/${id}/preview.svg`
+      : `projects/${id}/preview.svg?v=${project.revision}`;
+    return (
+      <article key={project.id} className={`notebook-card home-circuit-card ${cardTone(page.page * page.pageSize + index)}`}>
+        <a className="home-circuit-card-main" href={href}>
+          <div className="home-circuit-thumb"><CircuitThumb key={previewPath} previewPath={previewPath} alt="" /></div>
+          <Title className="home-circuit-card-title">{name}</Title>
+          {shared && project.description && <p className="home-circuit-description">{project.description}</p>}
+        </a>
+        <div className="notebook-card-footer home-circuit-card-footer">
+          <span className="notebook-card-meta">{shared ? `作者：${author} · ${date}` : `更新于 ${date}`}</span>
+          <div className="notebook-card-footer-actions">{publicBadge}{open}</div>
+        </div>
+      </article>
+    );
+  });
+
+  function renderResults() {
+    if (error) return <div role="alert" className="home-circuits-error">
+      {error} <button type="button" className="sort-button" disabled={loading} onClick={refresh}>重试</button>
+    </div>;
+    if (scopeLoading) return <div className="empty-state" role="status">正在加载电路库…</div>;
+    if (shared && !activeGroup) return (
+      <div className="empty-state">
+        <strong>{scope === "public" ? "暂未配置公共电路库" : "还没有加入任何群组"}</strong>
+        <p><button className="link-button inline-action" type="button" onClick={onOpenGroups}>前往群组页面</button>
+          {scope === "public" && isSystemAdmin ? "创建全员可见的公共群组。" : "查看可访问的群组。"}</p>
+      </div>
+    );
+    if (!page.total) {
+      if (query) return <div className="empty-state"><strong>没有找到匹配的电路</strong>
+        <p>试试其他关键词，或<button type="button" className="link-button inline-action" onClick={() => setSearchQuery("")}>清空搜索</button>。</p>
+      </div>;
+      return <div className="empty-state">
+        <strong>{shared ? "该库还没有已入库的电路工程" : "还没有个人云端电路"}</strong>
+        <p>{shared ? <><a className="link-button inline-action" href={`${groupHref}&view=projects`}>前往画布发布电路</a>
+          {activeGroup?.isAdmin ? "，发布后即可在这里查看。" : "，审核通过后即可在这里查看。"}</>
+          : <><a className="link-button inline-action" href="/canvas">打开电路画布</a>，绘制并保存到云端后即可在这里查看。</>}</p>
+      </div>;
+    }
+    return <>
+      {cards ? <div className="notebook-grid">
+        {!shared && !query && <a className="notebook-card create-card home-circuit-create-card" href="/canvas">
+          <div className="create-circle">＋</div><h2>新建电路</h2>
+        </a>}
+        {rows}
+      </div> : <div role="table" aria-label="电路列表" className="notebook-list home-circuit-list" data-shared={shared}>
+        <div role="row" className="notebook-list-header">
+          <span role="columnheader">名称</span>{shared && <span role="columnheader">作者</span>}
+          <span role="columnheader">更新时间</span><span role="columnheader">操作</span>
+        </div>
+        {rows}
+      </div>}
+      <Pagination page={page.page} pageSize={page.pageSize} total={page.total} onPage={page.setPage} label="电路分页" />
+    </>;
+  }
 
   return (
     <section className="home-circuits-section">
-      <div className="collection-title home-circuits-title-row">
-        <div>
-          <h1>我的电路库</h1>
-          <p>快速浏览你的云端电路工程、已加入群组的共享电路以及全员可见的公共电路库。</p>
-        </div>
-        <div className="circuit-lib-head-actions">
-          <button
-            type="button"
-            className="sort-button"
-            disabled={loadingPersonal || loadingGroups || loadingGroupItems}
-            onClick={() => setReloadTick((value) => value + 1)}
-          >
-            <RefreshCw size={14} aria-hidden="true" />
-            <span>
-              {loadingPersonal || loadingGroups || loadingGroupItems ? "刷新中…" : "刷新"}
-            </span>
-          </button>
+      {toolbarTarget ? createPortal(toolbar, toolbarTarget) : toolbar}
+      <div className="collection-title">
+        <h1>我的电路库</h1>
+        <p>{query && !error && !scopeLoading ? `找到 ${page.total} 个匹配的电路` : "浏览你的云端电路、群组共享电路和公共电路库。"}</p>
+      </div>
+      <div className="home-circuits-scope-bar">
+        <div className="home-circuits-scope-tabs" role="tablist" aria-label="电路库范围">
+          {([
+            ["personal", "我的云端电路", personalProjects.length, CircuitBoard],
+            ["groups", "群组电路库", privateGroups.length, Users],
+            ["public", "公共电路库", publicGroups.length, Globe],
+          ] as const).map(([value, label, count, Icon]) => (
+            <button className="home-circuits-scope-tab" type="button" role="tab" aria-selected={scope === value}
+              key={value} onClick={() => setScope(value)}>
+              <Icon size={15} aria-hidden="true" />{label}<span className="home-circuits-count-muted">{count}</span>
+            </button>
+          ))}
         </div>
       </div>
-
-      <div className="circuit-lib-bar">
-        <div className="circuit-lib-kind-tabs" role="tablist" aria-label="电路库范围">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={scope === "personal"}
-            className={`circuit-lib-pill ${scope === "personal" ? "active" : ""}`}
-            onClick={() => setScope("personal")}
-          >
-            <CircuitBoard size={14} aria-hidden="true" />
-            <span>我的云端电路（{personalProjects.length}）</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={scope === "groups"}
-            className={`circuit-lib-pill ${scope === "groups" ? "active" : ""}`}
-            onClick={() => setScope("groups")}
-          >
-            <Users size={14} aria-hidden="true" />
-            <span>群组电路库（{privateGroups.length}）</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={scope === "public"}
-            className={`circuit-lib-pill ${scope === "public" ? "active" : ""}`}
-            onClick={() => setScope("public")}
-          >
-            <Globe size={14} aria-hidden="true" />
-            <span>公共电路库（{publicGroups.length}）</span>
-          </button>
-        </div>
-      </div>
-
-      {scope === "personal" && (
-        personalError ? (
-          <div className="circuit-lib-error" role="alert">{personalError}</div>
-        ) : loadingPersonal ? (
-          <div className="circuit-lib-empty">
-            <p>正在加载我的云端电路…</p>
+      {shared && !groupsError && !loadingGroups && <>
+        {scopeGroups.length > 1 && <div className="home-circuits-group-strip" role="tablist" aria-label="选择群组">
+          {scopeGroups.map((group) => <button type="button" role="tab" className="home-circuits-group-tab"
+            aria-selected={activeGroupId === group.id} key={group.id}
+            onClick={() => (scope === "public" ? setSelectedPublicGroupId : setSelectedPrivateGroupId)(group.id)}>
+            {group.name}<span className="home-circuits-count-muted">{group.approvedProjectCount}</span>
+          </button>)}
+        </div>}
+        {activeGroup && <div className="home-circuits-group-banner">
+          <div>
+            <div className="home-circuits-group-title-row"><h2>{activeGroup.name}</h2>
+              {activeGroup.isPublic && <span className="group-chip">全员公共</span>}
+            </div>
+            <p>已入库 {activeGroup.approvedProjectCount} 个电路 · {activeGroup.approvedComponentCount} 个器件</p>
+            {activeGroup.description && <p>{activeGroup.description}</p>}
           </div>
-        ) : personalProjects.length === 0 ? (
-          <div className="circuit-lib-empty">
-            <CircuitBoard size={26} aria-hidden="true" />
-            <strong>还没有个人云端电路</strong>
-            <p>打开电路画布绘制并保存到云端后，这里会展示你的所有个人电路工程。</p>
-            <a className="new-pill home-canvas-cta" href="/canvas">
-              <CircuitBoard size={15} aria-hidden="true" />
-              <span>打开电路画布</span>
-            </a>
+          <div className="home-circuits-group-actions">
+            <a className="sort-button" href={`${groupHref}&view=projects`}><CircuitBoard size={14} aria-hidden="true" />在画布中管理工程库</a>
+            <a className="sort-button" href={`${groupHref}&view=components`}><ExternalLink size={14} aria-hidden="true" />器件库</a>
           </div>
-        ) : (
-          <div className="circuit-lib-grid">
-            {personalProjects.map((project) => (
-              <article key={project.id} className="circuit-lib-card">
-                <div className="circuit-lib-thumb">
-                  <CircuitThumb
-                    previewPath={`projects/${encodeURIComponent(project.id)}/preview.svg?v=${project.revision}`}
-                    alt={project.name || "未命名电路"}
-                  />
-                </div>
-                <div className="circuit-lib-card-head">
-                  <h4>{project.name || "未命名电路"}</h4>
-                </div>
-                <p className="circuit-lib-meta">
-                  更新于 {formatCircuitTime(project.updatedAt) || "刚刚"}
-                </p>
-                <div className="circuit-lib-card-actions">
-                  <a
-                    className="sort-button home-canvas-link"
-                    href={`/canvas/?project=${encodeURIComponent(project.id)}`}
-                  >
-                    <ExternalLink size={13} aria-hidden="true" />
-                    <span>在画布中打开</span>
-                  </a>
-                </div>
-              </article>
-            ))}
-          </div>
-        )
-      )}
-
-      {(scope === "groups" || scope === "public") && (
-        groupsError ? (
-          <div className="circuit-lib-error" role="alert">{groupsError}</div>
-        ) : loadingGroups ? (
-          <div className="circuit-lib-empty">
-            <p>正在加载{scope === "public" ? "公共电路库" : "群组电路库"}…</p>
-          </div>
-        ) : (scope === "public" ? publicGroups : privateGroups).length === 0 ? (
-          <div className="circuit-lib-empty">
-            {scope === "public" ? (
-              <>
-                <Globe size={26} aria-hidden="true" />
-                <strong>暂未配置公共电路库</strong>
-                <p>
-                  {isSystemAdmin
-                    ? "你可以前往群组页面新建一个全员可见公共群组，再在电路画布中发布电路图。"
-                    : "系统管理员开启公共群组并发布电路后，所有用户都可以在这里浏览和打开。"}
-                </p>
-                <button type="button" className="sort-button" onClick={onOpenGroups}>
-                  前往群组页面
-                </button>
-              </>
-            ) : (
-              <>
-                <Users size={26} aria-hidden="true" />
-                <strong>还没有加入任何群组</strong>
-                <p>创建或加入群组后，团队成员共享的电路工程和器件库会在这里汇总展示。</p>
-                <button type="button" className="sort-button" onClick={onOpenGroups}>
-                  前往群组页面
-                </button>
-              </>
-            )}
-          </div>
-        ) : (
-          <div className="home-circuits-group-panel">
-            {(scope === "public" ? publicGroups : privateGroups).length > 1 && (
-              <div className="home-circuits-group-pills" role="tablist" aria-label="选择群组">
-                {(scope === "public" ? publicGroups : privateGroups).map((group) => (
-                  <button
-                    key={group.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={group.id === activeGroupId}
-                    className={`circuit-lib-pill ${group.id === activeGroupId ? "active" : ""}`}
-                    onClick={() =>
-                      scope === "public"
-                        ? setSelectedPublicGroupId(group.id)
-                        : setSelectedPrivateGroupId(group.id)
-                    }
-                  >
-                    <span>{group.name}</span>
-                    <span className="home-circuits-count-muted">
-                      （{group.approvedProjectCount}）
-                    </span>
-                  </button>
-                ))}
-              </div>
-            )}
-
-            {activeGroup && (
-              <div className="home-circuits-group-banner">
-                <div>
-                  <div className="home-circuits-group-title-row">
-                    <h3>{activeGroup.name}</h3>
-                    {activeGroup.isPublic && (
-                      <span className="group-chip">全员公共</span>
-                    )}
-                    <span className="circuit-lib-meta">
-                      已入库 {activeGroup.approvedProjectCount} 个电路 · {activeGroup.approvedComponentCount} 个器件
-                    </span>
-                  </div>
-                  {activeGroup.description && (
-                    <p className="circuit-lib-meta">{activeGroup.description}</p>
-                  )}
-                </div>
-                <div className="circuit-lib-head-actions">
-                  <a
-                    className="sort-button home-canvas-link"
-                    href={`/canvas/?group=${encodeURIComponent(activeGroup.id)}&view=projects`}
-                  >
-                    <CircuitBoard size={14} aria-hidden="true" />
-                    <span>在画布中管理工程库</span>
-                  </a>
-                  <a
-                    className="sort-button home-canvas-link"
-                    href={`/canvas/?group=${encodeURIComponent(activeGroup.id)}&view=components`}
-                  >
-                    <ExternalLink size={14} aria-hidden="true" />
-                    <span>器件库</span>
-                  </a>
-                </div>
-              </div>
-            )}
-
-            {groupError && (
-              <div className="circuit-lib-error" role="alert">{groupError}</div>
-            )}
-
-            {loadingGroupItems ? (
-              <div className="circuit-lib-empty">
-                <p>正在加载电路工程…</p>
-              </div>
-            ) : groupProjects.length === 0 ? (
-              <div className="circuit-lib-empty">
-                <CircuitBoard size={26} aria-hidden="true" />
-                <strong>该库还没有已入库的电路工程</strong>
-                <p>
-                  {activeGroup?.isAdmin
-                    ? "你可以在电路画布中打开或绘制电路，直接发布到当前电路库。"
-                    : "你可以在电路画布中提交电路工程，待管理员审核后对成员可见。"}
-                </p>
-                {activeGroup && (
-                  <a
-                    className="new-pill home-canvas-cta"
-                    href={`/canvas/?group=${encodeURIComponent(activeGroup.id)}&view=projects`}
-                  >
-                    <CircuitBoard size={15} aria-hidden="true" />
-                    <span>前往画布发布电路</span>
-                  </a>
-                )}
-              </div>
-            ) : (
-              <div className="circuit-lib-grid">
-                {groupProjects.map((project) => (
-                  <article key={project.id} className="circuit-lib-card">
-                    <div className="circuit-lib-thumb">
-                      <CircuitThumb
-                        previewPath={`notebook/groups/${encodeURIComponent(activeGroupId)}/projects/${encodeURIComponent(project.id)}/preview.svg`}
-                        alt={project.name}
-                      />
-                    </div>
-                    <div className="circuit-lib-card-head">
-                      <h4>{project.name}</h4>
-                      {activeGroup?.isPublic && (
-                        <span className="circuit-lib-status status-approved">公共</span>
-                      )}
-                    </div>
-                    <p className="circuit-lib-meta">
-                      作者：{project.authorName || "未知"} · {formatCircuitTime(project.updatedAt)}
-                    </p>
-                    {project.description && (
-                      <p className="circuit-lib-desc">{project.description}</p>
-                    )}
-                    <div className="circuit-lib-card-actions">
-                      <a
-                        className="sort-button home-canvas-link"
-                        href={`/canvas/?group=${encodeURIComponent(activeGroupId)}&groupProject=${encodeURIComponent(project.id)}`}
-                      >
-                        <ExternalLink size={13} aria-hidden="true" />
-                        <span>在画布中打开</span>
-                      </a>
-                    </div>
-                  </article>
-                ))}
-              </div>
-            )}
-          </div>
-        )
-      )}
+        </div>}
+      </>}
+      {renderResults()}
     </section>
   );
 }

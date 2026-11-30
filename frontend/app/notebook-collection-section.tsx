@@ -9,9 +9,9 @@ import type { NotebookSummary, SearchHit } from "./workspace-model";
 
 /** 笔记本卡片/列表行每页的条数。接口一次性返回整份笔记本清单,分页只发生在界面
  * (集合页「我的笔记本」「群组」两个分区各自独立分页)。 */
-const NOTEBOOK_COLLECTION_PAGE_SIZE = 24;
+export const NOTEBOOK_COLLECTION_PAGE_SIZE = 24;
 
-function cardTone(index: number): string {
+export function cardTone(index: number): string {
   return ["tone-green", "tone-cream", "tone-lavender", "tone-rose", "tone-cream", "tone-blue"][index % 6];
 }
 
