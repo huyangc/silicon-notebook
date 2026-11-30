@@ -87,8 +87,8 @@ export function HomeCircuitsToolbar({
           </div>
         )}
       </div>
-      <button type="button" className="sort-button" disabled={loading} onClick={onRefresh}>
-        <RefreshCw size={14} className={loading ? "busy-spin" : undefined} aria-hidden="true" />{" "}
+      <button type="button" className="sort-button home-circuit-refresh-button" disabled={loading} onClick={onRefresh}>
+        <RefreshCw size={14} className={loading ? "busy-spin" : undefined} aria-hidden="true" />
         <span aria-live="polite">{loading ? "刷新中…" : refreshLabel || "刷新"}</span>
       </button>
       <a className="new-pill home-canvas-cta" href="/canvas">
