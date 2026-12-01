@@ -26,15 +26,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import postcss from "postcss";
-import ts from "typescript";
-import { parseModule } from "../../test-support/semantic-source.mjs";
 
-const [css, pageAst, circuitsViewAst, circuitsToolbarAst] = await Promise.all([
-  readFile(new URL("../../app/globals.css", import.meta.url), "utf8"),
-  parseModule("page.tsx"),
-  parseModule("home-circuits-view.tsx"),
-  parseModule("home-circuits-toolbar.tsx"),
-]);
+const css = await readFile(new URL("../../app/globals.css", import.meta.url), "utf8");
 const stylesheet = postcss.parse(css);
 
 const NARROW_MEDIA = "(max-width: 760px)";
@@ -190,88 +183,18 @@ test("列表视图里不带空格的超长标题在本列内折行,不压到「�
   assert.match(declared(".notebook-list-title strong", "overflow-wrap") ?? "", /^(?:anywhere|break-word)$/);
 });
 
-function jsxClassTokens(node) {
-  const attrs = ts.isJsxElement(node)
-    ? node.openingElement.attributes.properties
-    : ts.isJsxSelfClosingElement(node)
-      ? node.attributes.properties
-      : [];
-  const tokens = new Set();
-  const add = (classList) => {
-    for (const token of classList.split(/\s+/).filter(Boolean)) tokens.add(token);
-  };
-  const collect = (expr) => {
-    if (!expr) return;
-    if (ts.isStringLiteralLike(expr)) add(expr.text);
-    else if (ts.isTemplateExpression(expr)) {
-      add(expr.head.text);
-      for (const span of expr.templateSpans) {
-        collect(span.expression);
-        add(span.literal.text);
-      }
-    } else if (ts.isConditionalExpression(expr)) {
-      collect(expr.whenTrue);
-      collect(expr.whenFalse);
-    } else if (ts.isJsxExpression(expr) || ts.isParenthesizedExpression(expr)) {
-      collect(expr.expression);
-    }
-  };
-  for (const attr of attrs) {
-    if (ts.isJsxAttribute(attr) && attr.name.getText() === "className") collect(attr.initializer);
-  }
-  return tokens;
-}
-
-function findElementsWithClass(ast, className) {
-  const matches = [];
-  const visit = (node) => {
-    if ((ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node)) && jsxClassTokens(node).has(className)) {
-      matches.push(node);
-    }
-    ts.forEachChild(node, visit);
-  };
-  visit(ast);
-  return matches;
-}
-
-function hasAncestorWithClass(node, className) {
-  let cursor = node.parent;
-  while (cursor) {
-    if (ts.isJsxElement(cursor) && jsxClassTokens(cursor).has(className)) return true;
-    cursor = cursor.parent;
-  }
-  return false;
-}
-
-test("首页搜索框常驻标题行右侧,不再占工具条宽度引发整组换行", () => {
-  // 首页 `.library-toolbar` 宽 1200px，页签 + 动作组已占 ~1100px，把展开式搜索框
-  // 塞进 `.library-actions` 后，弹开时必然超宽换行。搜索框归入标题行右侧后：
-  // 1) `.library-actions` 与电路库工具条都不再放 `.collection-search`；
-  // 2) 笔记本列表与我的电路库均把 `.collection-search` 放在 `.collection-title-with-search` 中；
-  // 3) 样式为定宽常驻输入框，不再靠 `grid-template-columns` 伸缩；窄屏铺满整行。
-  assert.equal(findElementsWithClass(circuitsToolbarAst, "collection-search").length, 0);
-
-  for (const [label, ast] of [
-    ["page.tsx", pageAst],
-    ["home-circuits-view.tsx", circuitsViewAst],
-  ]) {
-    const searchNodes = findElementsWithClass(ast, "collection-search");
-    assert.equal(searchNodes.length, 1, `${label} 应渲染一处 .collection-search`);
-    assert.equal(
-      hasAncestorWithClass(searchNodes[0], "library-actions"),
-      false,
-      `${label} 的 .collection-search 不能放回 .library-actions`,
-    );
-    assert.equal(
-      hasAncestorWithClass(searchNodes[0], "collection-title-with-search"),
-      true,
-      `${label} 的 .collection-search 必须位于 .collection-title-with-search 内`,
-    );
-  }
-
+test("首页搜索框样式为标题行定宽常驻、长查询在标题列内折行,窄屏铺满整行", () => {
+  // 真实放置位置由组件测试渲染验证(home-collection-search / home-circuits-view);
+  // 这里只钉 jsdom 测不到的样式约束:
+  // 1) `.collection-title-with-search` 与 `.collection-title-heading` 允许标题列收缩且长查询折行,
+  //    避免超长无空格关键词在桌面中等宽度下溢压到右侧搜索框上;
+  // 2) `.collection-search` 不再靠 `grid-template-columns` 与 `.search-open` 伸缩;
+  // 3) 窄屏铺满整行。
   assert.equal(declared(".collection-title-with-search", "display"), "flex");
   assert.equal(declared(".collection-title-with-search", "flex-wrap"), "wrap");
   assert.equal(declared(".collection-title-with-search", "justify-content"), "space-between");
+  assert.match(declared(".collection-title-heading", "min-width") ?? "", /^0(?:px)?$/);
+  assert.match(declared(".collection-title p", "overflow-wrap") ?? "", /^(?:anywhere|break-word)$/);
   assert.equal(declared(".collection-search", "display"), "flex");
   assert.equal(declared(".collection-search", "grid-template-columns"), undefined);
   assert.equal(rulesFor(".collection-search.search-open").length, 0);
