@@ -243,7 +243,7 @@ export function HomeCircuitsView({
     : -1;
   useEffect(() => {
     if (activeGroupPage >= 0) setGroupStripPage(activeGroupPage);
-  }, [activeGroupPage, setGroupStripPage]);
+  }, [scope, activeGroupPage, setGroupStripPage]);
   const page = useClientPagination(projects, NOTEBOOK_COLLECTION_PAGE_SIZE,
     JSON.stringify([scope, shared && activeGroupId, searchQuery, sortMode, viewMode]));
   const groupHref = `/canvas/?group=${encodeURIComponent(activeGroupId)}`;

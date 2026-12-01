@@ -293,6 +293,38 @@ it("follows the selected group when a refresh moves it to another strip page", a
   expect(within(refreshedStrip).getAllByRole("tab")).toHaveLength(1);
 });
 
+it("keeps the selected group tab visible when switching between private and public scopes both on page 2", async () => {
+  const privateGroups = Array.from({ length: 21 }, (_, i) => group(`g-${i + 1}`, `私密组 ${String(i + 1).padStart(2, "0")}`));
+  const publicGroups = Array.from({ length: 21 }, (_, i) => group(`p-${i + 1}`, `公共组 ${String(i + 1).padStart(2, "0")}`, true));
+  serve("notebook/groups", { groups: [...privateGroups, ...publicGroups] });
+  for (const id of ["g-1", "g-21", "p-1", "p-21"]) {
+    serve(`notebook/groups/${id}/projects?status=approved`, { projects: [] });
+  }
+
+  mount();
+  await screen.findByRole("heading", { name: "Alpha" });
+
+  // Select private group #21 on page 2.
+  selectScope(/群组电路库/);
+  await screen.findByRole("heading", { name: "私密组 01", level: 2 });
+  fireEvent.click(within(screen.getByRole("navigation", { name: "群组列表分页" })).getByRole("button", { name: "下一页" }));
+  fireEvent.click(within(screen.getByRole("tablist", { name: "选择群组" })).getByRole("tab", { name: /私密组 21/ }));
+  await screen.findByRole("heading", { name: "私密组 21", level: 2 });
+
+  // Select public group #21 on page 2.
+  selectScope(/公共电路库/);
+  await screen.findByRole("heading", { name: "公共组 01", level: 2 });
+  fireEvent.click(within(screen.getByRole("navigation", { name: "群组列表分页" })).getByRole("button", { name: "下一页" }));
+  fireEvent.click(within(screen.getByRole("tablist", { name: "选择群组" })).getByRole("tab", { name: /公共组 21/ }));
+  await screen.findByRole("heading", { name: "公共组 21", level: 2 });
+
+  // Switch directly back to private scope (selected group is also on page 2).
+  selectScope(/群组电路库/);
+  await screen.findByRole("heading", { name: "私密组 21", level: 2 });
+  const backStrip = screen.getByRole("tablist", { name: "选择群组" });
+  expect(within(backStrip).getByRole("tab", { name: /私密组 21/ })).toHaveAttribute("aria-selected", "true");
+});
+
 it("reuses cached previews across view switches and invalidates them on manual refresh", async () => {
   readBlob.mockResolvedValue(new Blob(["<svg/>"], { type: "image/svg+xml" }));
   const origCreate = URL.createObjectURL;

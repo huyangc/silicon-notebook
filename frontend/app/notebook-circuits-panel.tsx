@@ -123,15 +123,19 @@ export function NotebookCircuitsPanel({
   const [pickedSourceId, setPickedSourceId] = useState("");
   const [importDesc, setImportDesc] = useState("");
   const loadSeqRef = useRef(0);
+  const loadedScopeKeyRef = useRef("");
   const importSeqRef = useRef(0);
 
   const canAdmin = Boolean(meta?.isAdmin);
 
   const loadLibrary = useCallback(async () => {
     const seq = ++loadSeqRef.current;
+    const scopeKey = `${notebookId}|${filter}`;
     setLoading(true);
-    setProjects([]);
-    setComponents([]);
+    if (loadedScopeKeyRef.current !== scopeKey) {
+      setProjects([]);
+      setComponents([]);
+    }
     setError("");
     try {
       const [projData, compData] = await Promise.all([
@@ -151,6 +155,7 @@ export function NotebookCircuitsPanel({
         ),
       ]);
       if (loadSeqRef.current !== seq) return;
+      loadedScopeKeyRef.current = scopeKey;
       setMeta(projData.notebook);
       setProjects(projData.projects);
       setComponents(compData.components);

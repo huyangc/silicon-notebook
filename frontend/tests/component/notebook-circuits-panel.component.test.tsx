@@ -147,9 +147,9 @@ it("paginates custom components and resets page when switching kind or filter", 
   expect(screen.queryByRole("heading", { name: "自定义器件 25" })).toBeNull();
 });
 
-it("clamps to the previous page after removing the only item on page 2", async () => {
+it("clamps to the previous page after removing the sole item on page 3 and preserves page on refresh", async () => {
   const meta = { id: "nb-1", name: "模拟电路", access: "owner", isAdmin: true };
-  let items = makeProjects(25);
+  let items = makeProjects(49);
   jsonResponses.set("notebook/notebooks/nb-1/projects?status=approved", async () => ({
     notebook: meta,
     projects: items,
@@ -160,21 +160,28 @@ it("clamps to the previous page after removing the only item on page 2", async (
     components: [],
     pendingCount: 0,
   });
-  jsonResponses.set("notebook/notebooks/nb-1/projects/proj-25", async () => {
-    items = items.slice(0, 24);
-    return { deleted: "proj-25" };
+  jsonResponses.set("notebook/notebooks/nb-1/projects/proj-49", async () => {
+    items = items.slice(0, 48);
+    return { deleted: "proj-49" };
   });
 
   render(<NotebookCircuitsPanel notebookId="nb-1" notebookName="模拟电路" />);
   await screen.findByRole("heading", { name: "电路工程 01" });
 
+  // Advance to page 3 (item 49).
   const pager = screen.getByRole("navigation", { name: "电路工程分页" });
   fireEvent.click(within(pager).getByRole("button", { name: "下一页" }));
-  expect(screen.getByRole("heading", { name: "电路工程 25" })).toBeVisible();
+  fireEvent.click(within(pager).getByRole("button", { name: "下一页" }));
+  expect(screen.getByRole("heading", { name: "电路工程 49" })).toBeVisible();
 
+  // Manual refresh on page 3 preserves page 3 when the list is unchanged.
+  fireEvent.click(screen.getByRole("button", { name: "刷新电路库" }));
+  expect(await screen.findByRole("heading", { name: "电路工程 49" })).toBeVisible();
+
+  // Removing the only item on page 3 clamps to page 2 (items 25..48), not page 1.
   fireEvent.click(screen.getByRole("button", { name: "移除" }));
-  expect(await screen.findByRole("heading", { name: "电路工程 01" })).toBeVisible();
-  expect(screen.queryByRole("navigation", { name: "电路工程分页" })).toBeNull();
+  expect(await screen.findByRole("heading", { name: "电路工程 25" })).toBeVisible();
+  expect(screen.queryByRole("heading", { name: "电路工程 01" })).toBeNull();
 });
 
 it("disables refresh while loading, clears preview cache, and shows local refresh feedback", async () => {
