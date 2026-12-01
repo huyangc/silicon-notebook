@@ -25,10 +25,19 @@ export interface CircuitPreviewLoadOptions {
 interface QueuedPreviewTask {
   path: string;
   tag: string;
+  scopeKey: string;
+  explicitScope: boolean;
+  sessionGen: number;
+  cacheGen: number;
   cacheKey: string;
   signal?: AbortSignal;
   resolve: (blob: Blob | null) => void;
   onAbort?: () => void;
+}
+
+interface ActivePreviewTask {
+  scopeKey: string;
+  controller: AbortController;
 }
 
 export interface CircuitPreviewLoader {
@@ -52,14 +61,39 @@ export function createCircuitPreviewLoader({
 } = {}): CircuitPreviewLoader {
   const cache = new Map<string, Blob>();
   const queue: QueuedPreviewTask[] = [];
-  let active = 0;
+  const inFlight = new Set<ActivePreviewTask>();
   let activeScope: string | null = null;
-  let generation = 0;
+  let sessionGen = 0;
+  let cacheGen = 0;
+
+  function dropStaleQueued(currentScope: string): void {
+    for (let i = queue.length - 1; i >= 0; i -= 1) {
+      const task = queue[i]!;
+      if (task.scopeKey !== currentScope) {
+        queue.splice(i, 1);
+        if (task.signal && task.onAbort) {
+          task.signal.removeEventListener("abort", task.onAbort);
+        }
+        task.resolve(null);
+      }
+    }
+  }
+
+  function abortStaleInFlight(currentScope: string): void {
+    for (const running of inFlight) {
+      if (running.scopeKey !== currentScope) {
+        running.controller.abort();
+      }
+    }
+  }
 
   function syncScope(scopeKey: string): void {
     if (activeScope !== null && activeScope !== scopeKey) {
       cache.clear();
-      generation += 1;
+      sessionGen += 1;
+      cacheGen += 1;
+      dropStaleQueued(scopeKey);
+      abortStaleInFlight(scopeKey);
     }
     activeScope = scopeKey;
   }
@@ -84,13 +118,21 @@ export function createCircuitPreviewLoader({
     }
   }
 
+  function scopeMatches(task: QueuedPreviewTask): boolean {
+    const liveScope = task.explicitScope ? activeScope : getScopeKey();
+    if (!task.explicitScope && liveScope !== null) {
+      syncScope(liveScope);
+    }
+    return task.scopeKey === liveScope && task.sessionGen === sessionGen;
+  }
+
   function pump(): void {
-    while (active < maxConcurrent && queue.length > 0) {
+    while (inFlight.size < maxConcurrent && queue.length > 0) {
       const task = queue.shift()!;
       if (task.signal && task.onAbort) {
         task.signal.removeEventListener("abort", task.onAbort);
       }
-      if (task.signal?.aborted) {
+      if (task.signal?.aborted || !scopeMatches(task)) {
         task.resolve(null);
         continue;
       }
@@ -101,26 +143,26 @@ export function createCircuitPreviewLoader({
         continue;
       }
 
-      const taskGen = generation;
-      active += 1;
       const controller = new AbortController();
+      const running: ActivePreviewTask = { scopeKey: task.scopeKey, controller };
+      inFlight.add(running);
       const forwardAbort = () => controller.abort();
       task.signal?.addEventListener("abort", forwardAbort, { once: true });
 
       const settle = (result: Blob | null) => {
         task.signal?.removeEventListener("abort", forwardAbort);
-        active -= 1;
+        inFlight.delete(running);
         pump();
         task.resolve(result);
       };
 
       fetchBlob(task.path, { tag: task.tag, signal: controller.signal })
         .then((blob) => {
-          if (task.signal?.aborted || !blob) {
+          if (task.signal?.aborted || controller.signal.aborted || !blob || !scopeMatches(task)) {
             settle(null);
             return;
           }
-          if (generation === taskGen) writeCache(task.cacheKey, blob);
+          if (task.cacheGen === cacheGen) writeCache(task.cacheKey, blob);
           settle(blob);
         })
         .catch(() => {
@@ -131,6 +173,7 @@ export function createCircuitPreviewLoader({
 
   return {
     load(path, options) {
+      const explicitScope = options.scopeKey !== undefined;
       const scopeKey = options.scopeKey ?? getScopeKey();
       syncScope(scopeKey);
       if (options.signal?.aborted) return Promise.resolve(null);
@@ -143,6 +186,10 @@ export function createCircuitPreviewLoader({
         const task: QueuedPreviewTask = {
           path,
           tag: options.tag,
+          scopeKey,
+          explicitScope,
+          sessionGen,
+          cacheGen,
           cacheKey,
           signal: options.signal,
           resolve,
@@ -164,10 +211,10 @@ export function createCircuitPreviewLoader({
     },
     clear() {
       cache.clear();
-      generation += 1;
+      cacheGen += 1;
     },
     stats() {
-      return { active, queued: queue.length, cached: cache.size };
+      return { active: inFlight.size, queued: queue.length, cached: cache.size };
     },
   };
 }

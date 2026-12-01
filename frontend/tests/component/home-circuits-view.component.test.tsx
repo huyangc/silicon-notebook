@@ -269,6 +269,30 @@ it("paginates the group selector strip when a scope has more than 20 groups", as
   expect(await screen.findByRole("heading", { name: "第21组电路" })).toBeVisible();
 });
 
+it("follows the selected group when a refresh moves it to another strip page", async () => {
+  const initialGroups = Array.from({ length: 20 }, (_, i) => group(`g-${i + 1}`, `群组 ${String(i + 1).padStart(2, "0")}`));
+  serve("notebook/groups", { groups: initialGroups });
+  serve("notebook/groups/g-1/projects?status=approved", { projects: [] });
+  serve("notebook/groups/g-20/projects?status=approved", { projects: [] });
+
+  mount();
+  await screen.findByRole("heading", { name: "Alpha" });
+  selectScope(/群组电路库/);
+  await screen.findByRole("heading", { name: "群组 01", level: 2 });
+
+  const strip = screen.getByRole("tablist", { name: "选择群组" });
+  fireEvent.click(within(strip).getByRole("tab", { name: /群组 20/ }));
+  await screen.findByRole("heading", { name: "群组 20", level: 2 });
+
+  // Refresh inserts a new group at the front, pushing g-20 from page 1 to page 2.
+  serve("notebook/groups", { groups: [group("g-0", "新增群组 00"), ...initialGroups] });
+  fireEvent.click(screen.getByRole("button", { name: "刷新" }));
+  await screen.findByRole("button", { name: "已刷新" });
+  const refreshedStrip = await screen.findByRole("tablist", { name: "选择群组" });
+  expect(within(refreshedStrip).getByRole("tab", { name: /群组 20/ })).toHaveAttribute("aria-selected", "true");
+  expect(within(refreshedStrip).getAllByRole("tab")).toHaveLength(1);
+});
+
 it("reuses cached previews across view switches and invalidates them on manual refresh", async () => {
   readBlob.mockResolvedValue(new Blob(["<svg/>"], { type: "image/svg+xml" }));
   const origCreate = URL.createObjectURL;

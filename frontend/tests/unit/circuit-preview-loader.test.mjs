@@ -169,3 +169,61 @@ test("clear prevents stale in-flight responses from repopulating the cache", asy
   assert.equal(calls, 2);
   assert.equal(loader.stats().cached, 1);
 });
+
+test("discards queued and in-flight previews when the session token changes", async () => {
+  let scope = "token-alice";
+  const started = [];
+  const aborted = [];
+  const resolvers = new Map();
+
+  const loader = createCircuitPreviewLoader({
+    maxConcurrent: 1,
+    getScopeKey: () => scope,
+    fetchBlob(path, { signal }) {
+      const key = `${scope}:${path}`;
+      started.push(key);
+      return new Promise((resolve, reject) => {
+        signal?.addEventListener("abort", () => {
+          aborted.push(key);
+          reject(new DOMException("aborted", "AbortError"));
+        }, { once: true });
+        resolvers.set(key, () => resolve(svgBlob(key)));
+      });
+    },
+  });
+
+  // Alice starts p1 (in-flight) and queues p2, p3.
+  const alice1 = loader.load("p1", { tag: "test" });
+  const alice2 = loader.load("p2", { tag: "test" });
+  const alice3 = loader.load("p3", { tag: "test" });
+  assert.deepEqual(started, ["token-alice:p1"]);
+  assert.deepEqual(loader.stats(), { active: 1, queued: 2, cached: 0 });
+
+  // Session switches to Bob before Alice's queue drains.
+  scope = "token-bob";
+  // Even if Alice's in-flight request finishes first without a new Bob load(),
+  // pump() must detect the token change and discard Alice's queued tasks.
+  resolvers.get("token-alice:p1")();
+  assert.equal(await alice1, null);
+  assert.equal(await alice2, null);
+  assert.equal(await alice3, null);
+  assert.deepEqual(started, ["token-alice:p1"]);
+  assert.deepEqual(loader.stats(), { active: 0, queued: 0, cached: 0 });
+
+  // Also test switching session via a new load() while an older session is in-flight + queued.
+  scope = "token-carol";
+  const carol1 = loader.load("c1", { tag: "test" });
+  const carol2 = loader.load("c2", { tag: "test" });
+  assert.deepEqual(started, ["token-alice:p1", "token-carol:c1"]);
+
+  scope = "token-dave";
+  const dave1 = loader.load("d1", { tag: "test" });
+  assert.equal(await carol1, null);
+  assert.equal(await carol2, null);
+  assert.ok(aborted.includes("token-carol:c1"));
+  assert.deepEqual(started, ["token-alice:p1", "token-carol:c1", "token-dave:d1"]);
+
+  resolvers.get("token-dave:d1")();
+  assert.ok(await dave1);
+  assert.deepEqual(loader.stats(), { active: 0, queued: 0, cached: 1 });
+});
