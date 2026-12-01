@@ -16345,6 +16345,11 @@ button.transfer-toolbar-unsure {
   margin-bottom: 18px;
 }
 
+.home-circuits-group-strip + .pagination {
+  margin-top: -10px;
+  margin-bottom: 14px;
+}
+
 .home-circuits-scope-tabs,
 .home-circuits-group-strip,
 .home-circuits-group-title-row,

@@ -977,6 +977,8 @@ of an empty one. Page sizes:
 | --- | --- | --- |
 | Home collection — 我的笔记本 and 群组 sections (grid and list, each section independent) | 24 | filter tab, search query, sort, or view mode changes |
 | Home circuit library — personal cloud circuits or approved projects in the selected group or public library. Cards and list rows support name search (also author and description for shared circuits) and sorting by latest update or name. | 24 | scope, selected group, search query, sort, or view mode changes |
+| Home circuit library — group selector strip (private or public groups when a scope has more than one group) | 20 | scope changes; the selected group turns the strip to its page |
+| Notebook circuit library — circuits and custom components in a notebook's Circuits tab | 24 | notebook, library kind (projects/components), or status filter changes |
 | 已分享 modal — shared notebooks; each notebook's read-only link members | 20 | the modal reopens |
 | Ask conversation history (the 历史 popover; the left column once the source panel is collapsed) | 20 | the panel reopens or the source panel is collapsed again |
 | Knowledge browser — duplicate groups | 20 | the object type tab changes |
