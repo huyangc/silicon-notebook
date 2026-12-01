@@ -70,7 +70,10 @@ it("waits for the toolbar target and mounts the controls inside it", async () =>
   expect(target).toContainElement(within(target).getByRole("button", { name: "卡片视图" }));
   expect(within(target).queryByRole("searchbox")).toBeNull();
   expect(within(container).queryByRole("button", { name: "卡片视图" })).toBeNull();
-  expect(within(container).getByRole("searchbox")).toBeVisible();
+  const heading = within(container).getByRole("heading", { name: "我的电路库" });
+  const titleRow = heading.closest(".collection-title-with-search") as HTMLElement | null;
+  expect(titleRow).not.toBeNull();
+  expect(within(titleRow!).getByRole("searchbox")).toBeVisible();
 });
 
 it("opens the canvas from the leading create card, project card and list row", async () => {
