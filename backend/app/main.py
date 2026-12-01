@@ -601,7 +601,9 @@ def create_app() -> FastAPI:
     # URL 与另行签发的一次性明文 token 一起交给 Agent，Agent 才能在尚未接通
     # MCP 的前提下先读取配置步骤。MCP_PUBLIC_URL 是说明里唯一的服务地址真源。
     app.include_router(
-        agent_mcp_onboarding_router(mcp_public_url, public_agent_tools),
+        agent_mcp_onboarding_router(
+            mcp_public_url, public_agent_tools, require_https=require_https
+        ),
         prefix="/api",
     )
     # 网页导出的一次性票据下载:浏览器带着票据直接导航过去,没有 session,所以同样

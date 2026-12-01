@@ -1841,14 +1841,20 @@ Authorization 的 Agent 知道解法；工具清单从部署实例的冻结目�
 （并恢复 Host/Origin 校验），并把 `MCP_PUBLIC_URL` 设为公开的 HTTPS `/mcp` URL。
 
 配套服务可携带 `Authorization: Bearer <snm_token>` 调用 `GET /api/agent-mcp/me`，
-验证 Agent 凭证并读取当前身份和权限。JSON 响应包含凭证主人的 `id`、`display_name`、
-`role`（`admin` 或 `user`），以及 `token_id`、`profile_id`、`profile_name`、
-`scopes`、`default_notebook_id` 和 `notebook_ids`。每次调用均读取当前账号与凭证配置。
-即使启用了可选的浏览器认证，缺少凭证、使用浏览器会话、凭证格式错误、凭证未知或密钥错误均返回
-HTTP 401，响应为 `{"detail": "...", "code": "token_invalid"}`。密钥匹配后，认证失败可返回
-`token_revoked`、`token_expired`、`profile_disabled` 或 `owner_ineligible`（包括凭证主人不存在或未启用）。
-HTTP 200 和 401 均携带 `Cache-Control: private, no-store` 和
-`X-Content-Type-Options: nosniff`，HTTP 401 同时携带 `WWW-Authenticate: Bearer`。启动预热期间该端点返回 503。
+验证 Agent 凭证并读取凭证主人身份与当前凭证配置。JSON 响应包含凭证主人的
+`id`、`display_name`、`role`（`admin` 或 `user`），以及 `token_id`、`profile_id`、
+`profile_name`、`scopes`、`default_notebook_id` 和 `notebook_ids`。每次调用均读取
+当前账号与凭证配置；其中 `default_notebook_id` 和 `notebook_ids` 表示该凭证配置的
+笔记本白名单，而非实时有效可读权限（需要实时可读笔记本列表的调用方应通过
+`list_notebooks` 或笔记本级权限校验获取）。该端点遵循与 `/mcp` 相同的
+`MCP_REQUIRE_HTTPS` 传输策略：启用 `MCP_REQUIRE_HTTPS=1` 时，非回环的明文 HTTP
+请求会在校验凭证前返回 HTTP 403。即使启用了可选的浏览器认证，缺少凭证、使用浏览器会话、
+凭证格式错误、凭证未知或密钥错误均返回 HTTP 401，响应为
+`{"detail": "...", "code": "token_invalid"}`。密钥匹配后，认证失败可返回
+`token_revoked`、`token_expired`、`profile_disabled` 或 `owner_ineligible`
+（包括凭证主人不存在或未启用）。HTTP 200、401 和 403 均携带
+`Cache-Control: private, no-store` 和 `X-Content-Type-Options: nosniff`，
+HTTP 401 同时携带 `WWW-Authenticate: Bearer`。启动预热期间该端点返回 503。
 
 **长任务发心跳，传输走 SSE。** MCP 客户端不会无限等一次工具调用：Claude Code 用的是
 *idle* 超时——一次调用在若干秒内既没给出响应、也没发过任何 progress 通知就被中断——别的

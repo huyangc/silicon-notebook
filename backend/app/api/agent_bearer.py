@@ -1,4 +1,4 @@
-"""Shared HTTP bearer parsing and failure responses for Agent tokens."""
+"""Shared HTTP bearer parsing, transport policy, and failure responses for Agent tokens."""
 
 from starlette.responses import JSONResponse
 
@@ -9,6 +9,26 @@ _TOKEN_FAILURE_DETAIL = {
     "profile_disabled": "此凭证所属的 Agent 已停用，请在 Agent 接入页重新启用后再连接",
     "owner_ineligible": "凭证主人的账号当前不能使用 Agent 接入，请联系管理员",
 }
+
+
+def is_loopback_host(host: str) -> bool:
+    return host.lower().strip("[]") in {"127.0.0.1", "localhost", "::1"}
+
+
+def agent_https_required_response(
+    scheme: str,
+    client_host: str,
+    *,
+    require_https: bool,
+    headers: dict[str, str] | None = None,
+) -> JSONResponse | None:
+    if require_https and scheme.lower() != "https" and not is_loopback_host(client_host):
+        return JSONResponse(
+            {"detail": "remote MCP transport requires HTTPS"},
+            status_code=403,
+            headers=headers,
+        )
+    return None
 
 
 def agent_bearer_token(authorization: str) -> str:

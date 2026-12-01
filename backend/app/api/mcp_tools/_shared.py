@@ -21,9 +21,13 @@ import anyio
 from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
 from mcp.server.auth.provider import AccessToken
 from mcp.server.fastmcp import Context
-from starlette.responses import JSONResponse
 
-from app.api.agent_bearer import agent_bearer_token, agent_token_failure
+from app.api.agent_bearer import (
+    agent_bearer_token,
+    agent_https_required_response,
+    agent_token_failure,
+    is_loopback_host,
+)
 from app.core.config import get_settings
 from app.core.request_context import reset_request_user, set_request_user
 from app.domain.agent_tools import AgentAccessDenied
@@ -109,8 +113,7 @@ _MCP_PRINCIPAL: contextvars.ContextVar[AgentPrincipal | None] = (
 )
 
 
-def _is_loopback(host: str) -> bool:
-    return host.lower().strip("[]") in {"127.0.0.1", "localhost", "::1"}
+_is_loopback = is_loopback_host
 
 
 def validate_mcp_deployment(
@@ -772,14 +775,13 @@ class AgentBearerMiddleware:
             return
         client = scope.get("client")
         client_host = str(client[0]) if client else ""
-        if (
-            self.require_https
-            and str(scope.get("scheme", "http")).lower() != "https"
-            and not _is_loopback(client_host)
-        ):
-            await JSONResponse(
-                {"detail": "remote MCP transport requires HTTPS"}, status_code=403
-            )(scope, receive, send)
+        https_error = agent_https_required_response(
+            str(scope.get("scheme", "http")),
+            client_host,
+            require_https=self.require_https,
+        )
+        if https_error is not None:
+            await https_error(scope, receive, send)
             return
         headers = {
             key.decode("latin-1").lower(): value.decode("latin-1")
