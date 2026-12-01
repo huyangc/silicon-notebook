@@ -62,12 +62,15 @@ it("waits for the toolbar target and mounts the controls inside it", async () =>
   const props = { isSystemAdmin: false, onOpenGroups: vi.fn() };
   const { container, rerender } = render(<HomeCircuitsView {...props} toolbarTarget={null} />);
   await screen.findByRole("heading", { name: "Alpha" });
-  expect(within(container).queryByRole("searchbox")).toBeNull();
+  expect(within(container).queryByRole("button", { name: "卡片视图" })).toBeNull();
+  expect(within(container).getByRole("searchbox")).toBeVisible();
 
   const target = document.createElement("div");
   rerender(<HomeCircuitsView {...props} toolbarTarget={target} />);
-  expect(target).toContainElement(within(target).getByRole("searchbox"));
-  expect(within(container).queryByRole("searchbox")).toBeNull();
+  expect(target).toContainElement(within(target).getByRole("button", { name: "卡片视图" }));
+  expect(within(target).queryByRole("searchbox")).toBeNull();
+  expect(within(container).queryByRole("button", { name: "卡片视图" })).toBeNull();
+  expect(within(container).getByRole("searchbox")).toBeVisible();
 });
 
 it("opens the canvas from the leading create card, project card and list row", async () => {

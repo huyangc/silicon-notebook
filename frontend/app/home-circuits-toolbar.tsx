@@ -7,8 +7,6 @@ export type CircuitViewMode = "grid" | "list";
 export type CircuitSortMode = "recent" | "name";
 
 interface HomeCircuitsToolbarProps {
-  searchQuery: string;
-  onSearchChange: (query: string) => void;
   viewMode: CircuitViewMode;
   onViewModeChange: (mode: CircuitViewMode) => void;
   sortMode: CircuitSortMode;
@@ -21,10 +19,9 @@ interface HomeCircuitsToolbarProps {
 const sortLabels = { recent: "最近更新", name: "名称" };
 
 export function HomeCircuitsToolbar({
-  searchQuery, onSearchChange, viewMode, onViewModeChange, sortMode, onSortModeChange,
+  viewMode, onViewModeChange, sortMode, onSortModeChange,
   loading, refreshLabel, onRefresh,
 }: HomeCircuitsToolbarProps) {
-  const searchInput = useRef<HTMLInputElement>(null);
   const sortWrap = useRef<HTMLDivElement>(null);
   const sortTrigger = useRef<HTMLButtonElement>(null);
   const [sortOpen, setSortOpen] = useState(false);
@@ -50,12 +47,6 @@ export function HomeCircuitsToolbar({
 
   return (
     <>
-      <div className={`collection-search ${searchQuery ? "search-open" : ""}`}>
-        <button type="button" className="icon-button" title="搜索" aria-label="搜索" onClick={() => searchInput.current?.focus()}>⌕</button>
-        <input ref={searchInput} type="search" value={searchQuery}
-          aria-label="搜索电路、作者、说明" placeholder="搜索电路、作者、说明"
-          onChange={(event) => onSearchChange(event.target.value)} />
-      </div>
       <div className="segmented" role="group" aria-label="显示方式">
         {([
           ["grid", LayoutGrid, "卡片视图"],
