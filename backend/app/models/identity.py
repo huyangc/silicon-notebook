@@ -275,6 +275,8 @@ class AgentPrincipal(BaseModel):
     profile_id: str
     profile_name: str
     owner_id: str
+    owner_display_name: str | None = None
+    owner_role: str | None = None
     scopes: List[str] = Field(default_factory=list)
     default_notebook_id: str = Field(min_length=1)
     notebook_ids: List[str] = Field(default_factory=list)

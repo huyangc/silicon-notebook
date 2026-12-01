@@ -2505,6 +2505,21 @@ because the Agent token then travels in cleartext. On any public deployment set
 `MCP_REQUIRE_HTTPS=1` to enforce HTTPS (and restore Host/Origin validation), and
 set `MCP_PUBLIC_URL` to the public HTTPS `/mcp` URL.
 
+Companion services can call `GET /api/agent-mcp/me` with
+`Authorization: Bearer <snm_token>` to verify an Agent token and read its
+current identity and access. The JSON response contains the token owner's
+`id`, `display_name`, and `role` (`admin` or `user`), plus `token_id`,
+`profile_id`, `profile_name`, `scopes`, `default_notebook_id`, and `notebook_ids`.
+Each call reads the current owner and token configuration. Missing credentials,
+browser sessions, malformed or unknown tokens, and wrong secrets return HTTP
+401 with `{"detail": "...", "code": "token_invalid"}`, even when optional
+browser authentication is enabled. After a secret matches, a rejected token
+can return `token_revoked`, `token_expired`, `profile_disabled`, or
+`owner_ineligible` (including a missing or inactive owner). HTTP 200 and 401
+both include `Cache-Control: private, no-store` and
+`X-Content-Type-Options: nosniff`; HTTP 401 also includes
+`WWW-Authenticate: Bearer`. The route returns 503 during startup warm-up.
+
 **Long-running tools heartbeat, and the transport answers over SSE.** MCP clients do
 not wait indefinitely for a tool call: Claude Code applies an *idle* timeout — it aborts a
 call that has produced neither a response nor a progress notification for a while — and

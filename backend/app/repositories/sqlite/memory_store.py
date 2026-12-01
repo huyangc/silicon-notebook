@@ -433,10 +433,13 @@ class MemoryStore:
                 "t.default_notebook_id,t.expires_at,t.revoked_at,t.last_used_at,"
                 "t.created_at,t.allow_answer_links,"
                 "p.owner_id,p.name AS profile_name,p.status AS profile_status,"
+                "u.display_name AS owner_display_name,u.role AS owner_role,"
+                "u.status AS owner_status,"
                 "(SELECT json_group_array(n.notebook_id) FROM agent_token_notebooks n "
                 "WHERE n.token_id=t.id) AS notebook_ids_json "
                 "FROM agent_access_tokens t JOIN agent_profiles p "
-                "ON p.id=t.agent_profile_id WHERE t.id=?",
+                "ON p.id=t.agent_profile_id LEFT JOIN users u ON u.id=p.owner_id "
+                "WHERE t.id=?",
                 (token_id,),
             ).fetchone()
         if row is None:

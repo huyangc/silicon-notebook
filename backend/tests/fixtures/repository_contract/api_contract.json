@@ -1245,6 +1245,69 @@
           "title": "AgentCallOut",
           "type": "object"
         },
+        "AgentMcpIdentityResponse": {
+          "properties": {
+            "default_notebook_id": {
+              "title": "Default Notebook Id",
+              "type": "string"
+            },
+            "display_name": {
+              "title": "Display Name",
+              "type": "string"
+            },
+            "id": {
+              "title": "Id",
+              "type": "string"
+            },
+            "notebook_ids": {
+              "items": {
+                "type": "string"
+              },
+              "title": "Notebook Ids",
+              "type": "array"
+            },
+            "profile_id": {
+              "title": "Profile Id",
+              "type": "string"
+            },
+            "profile_name": {
+              "title": "Profile Name",
+              "type": "string"
+            },
+            "role": {
+              "enum": [
+                "admin",
+                "user"
+              ],
+              "title": "Role",
+              "type": "string"
+            },
+            "scopes": {
+              "items": {
+                "type": "string"
+              },
+              "title": "Scopes",
+              "type": "array"
+            },
+            "token_id": {
+              "title": "Token Id",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "display_name",
+            "role",
+            "token_id",
+            "profile_id",
+            "profile_name",
+            "scopes",
+            "default_notebook_id",
+            "notebook_ids"
+          ],
+          "title": "AgentMcpIdentityResponse",
+          "type": "object"
+        },
         "AgentObservationOut": {
           "additionalProperties": false,
           "description": "One line an external Agent wrote via ``add_observation``, projected\nfor the caller's own \"Agent 记录\" list. Wraps the store's four-field\n``project_observation_row`` shape (``id``/``agent_profile_id``/``text``/\n``created_at``) plus a resolved display name — never the raw\n``owner_id``, which this endpoint never returns because it is always\nexactly the caller who asked for it (mirrors ``project_observation_row``'s\nown reasoning for omitting it).",
@@ -18030,6 +18093,27 @@
             }
           },
           "summary": "Update Admin Username"
+        }
+      },
+      "/api/agent-mcp/me": {
+        "get": {
+          "operationId": "agent_mcp_me_api_agent_mcp_me_get",
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/AgentMcpIdentityResponse"
+                  }
+                }
+              },
+              "description": "Successful Response"
+            },
+            "401": {
+              "description": "Agent token rejected"
+            }
+          },
+          "summary": "Agent Mcp Me"
         }
       },
       "/api/agent-mcp/onboarding": {
