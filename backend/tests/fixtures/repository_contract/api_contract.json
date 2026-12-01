@@ -18097,6 +18097,7 @@
       },
       "/api/agent-mcp/me": {
         "get": {
+          "description": "Resolve an Agent MCP bearer token's owner identity and configured grants.\n\n``default_notebook_id`` and ``notebook_ids`` report the token's configured\nnotebook allowlist rather than live effective notebook readability; callers\nneeding live readable notebooks must check through ``list_notebooks`` or\nnotebook-scoped authorization.",
           "operationId": "agent_mcp_me_api_agent_mcp_me_get",
           "responses": {
             "200": {
@@ -18111,6 +18112,9 @@
             },
             "401": {
               "description": "Agent token rejected"
+            },
+            "403": {
+              "description": "Remote plain HTTP rejected when MCP_REQUIRE_HTTPS is enabled"
             }
           },
           "summary": "Agent Mcp Me"

@@ -188,3 +188,60 @@ def test_agent_mcp_me_waits_for_readiness(agent, monkeypatch):
     client, _service, _owner, _session, _profile, issued, *_ = agent
     monkeypatch.setattr(readiness, "is_ready", lambda: False)
     assert client.get(PATH, headers={"Authorization": f"Bearer {issued.token}"}).status_code == 503
+
+
+def test_agent_mcp_me_enforces_mcp_require_https(agent, monkeypatch):
+    _client, service, owner, _session, _profile, issued, *_ = agent
+    monkeypatch.setenv("MCP_PUBLIC_URL", "https://notebook.example.test/mcp")
+    monkeypatch.setenv("MCP_REQUIRE_HTTPS", "1")
+    strict_app = create_app()
+    headers = {"Authorization": f"Bearer {issued.token}"}
+
+    # Remote plain HTTP is rejected with 403 before touching token auth.
+    remote_http = TestClient(
+        strict_app, base_url="http://notebook.example.test", client=("203.0.113.10", 44321)
+    )
+    try:
+        res = remote_http.get(PATH, headers=headers)
+        assert res.status_code == 403
+        _assert_private_headers(res)
+        assert res.json() == {"detail": "remote MCP transport requires HTTPS"}
+        assert issued.token not in res.text
+        assert service.store.agent_token_auth_row(issued.id)["last_used_at"] is None
+    finally:
+        remote_http.close()
+
+    # Loopback plain HTTP remains allowed for co-located companion services.
+    for loopback in ("127.0.0.1", "::1"):
+        local_http = TestClient(
+            strict_app, base_url="http://127.0.0.1:8000", client=(loopback, 44321)
+        )
+        try:
+            res = local_http.get(PATH, headers=headers)
+            assert res.status_code == 200
+            assert res.json()["id"] == owner.id
+        finally:
+            local_http.close()
+
+    # Remote HTTPS is allowed.
+    remote_https = TestClient(
+        strict_app, base_url="https://notebook.example.test", client=("203.0.113.10", 44321)
+    )
+    try:
+        res = remote_https.get(PATH, headers=headers)
+        assert res.status_code == 200
+        assert res.json()["id"] == owner.id
+    finally:
+        remote_https.close()
+
+    # Intranet default (MCP_REQUIRE_HTTPS=0) allows remote plain HTTP.
+    monkeypatch.setenv("MCP_REQUIRE_HTTPS", "0")
+    open_http = TestClient(
+        create_app(), base_url="http://notebook.example.test", client=("203.0.113.10", 44321)
+    )
+    try:
+        res = open_http.get(PATH, headers=headers)
+        assert res.status_code == 200
+        assert res.json()["id"] == owner.id
+    finally:
+        open_http.close()

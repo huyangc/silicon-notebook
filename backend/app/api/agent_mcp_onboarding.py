@@ -14,7 +14,11 @@ from fastapi import APIRouter, Request
 from fastapi.responses import Response
 from pydantic import BaseModel
 
-from app.api.agent_bearer import agent_bearer_token, agent_token_failure
+from app.api.agent_bearer import (
+    agent_bearer_token,
+    agent_https_required_response,
+    agent_token_failure,
+)
 from app.api.deps import memory_service
 from app.api.mcp_server import PUBLIC_TOOLS
 
@@ -149,17 +153,38 @@ If the current client uses a different MCP configuration format, create one Stre
 def agent_mcp_onboarding_router(
     mcp_public_url: str,
     public_tools: Sequence[str] = PUBLIC_TOOLS,
+    *,
+    require_https: bool = False,
 ) -> APIRouter:
     router = APIRouter()
 
     @router.get(
         "/agent-mcp/me",
         response_model=AgentMcpIdentityResponse,
-        responses={401: {"description": "Agent token rejected"}},
+        responses={
+            401: {"description": "Agent token rejected"},
+            403: {"description": "Remote plain HTTP rejected when MCP_REQUIRE_HTTPS is enabled"},
+        },
     )
     def agent_mcp_me(
         request: Request, response: Response
     ) -> AgentMcpIdentityResponse | Response:
+        """Resolve an Agent MCP bearer token's owner identity and configured grants.
+
+        ``default_notebook_id`` and ``notebook_ids`` report the token's configured
+        notebook allowlist rather than live effective notebook readability; callers
+        needing live readable notebooks must check through ``list_notebooks`` or
+        notebook-scoped authorization.
+        """
+        client_host = request.client.host if request.client is not None else ""
+        https_error = agent_https_required_response(
+            request.url.scheme,
+            client_host,
+            require_https=require_https,
+            headers=_IDENTITY_OK_HEADERS,
+        )
+        if https_error is not None:
+            return https_error
         raw_token = agent_bearer_token(request.headers.get("authorization", ""))
         principal, reason = memory_service().resolve_agent_token_status(raw_token)
         if principal is None:

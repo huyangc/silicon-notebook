@@ -2505,18 +2505,25 @@ set `MCP_PUBLIC_URL` to the public HTTPS `/mcp` URL.
 
 Companion services can call `GET /api/agent-mcp/me` with
 `Authorization: Bearer <snm_token>` to verify an Agent token and read its
-current identity and access. The JSON response contains the token owner's
-`id`, `display_name`, and `role` (`admin` or `user`), plus `token_id`,
-`profile_id`, `profile_name`, `scopes`, `default_notebook_id`, and `notebook_ids`.
-Each call reads the current owner and token configuration. Missing credentials,
-browser sessions, malformed or unknown tokens, and wrong secrets return HTTP
-401 with `{"detail": "...", "code": "token_invalid"}`, even when optional
-browser authentication is enabled. After a secret matches, a rejected token
-can return `token_revoked`, `token_expired`, `profile_disabled`, or
-`owner_ineligible` (including a missing or inactive owner). HTTP 200 and 401
-both include `Cache-Control: private, no-store` and
-`X-Content-Type-Options: nosniff`; HTTP 401 also includes
-`WWW-Authenticate: Bearer`. The route returns 503 during startup warm-up.
+owner identity and configured token grants. The JSON response contains the
+token owner's `id`, `display_name`, and `role` (`admin` or `user`), plus
+`token_id`, `profile_id`, `profile_name`, `scopes`, `default_notebook_id`,
+and `notebook_ids`. Each call reads the current owner row and token
+configuration; `default_notebook_id` and `notebook_ids` reflect the token's
+configured notebook allowlist rather than live effective notebook readability
+(callers that need live readable notebooks should use `list_notebooks` or
+notebook-scoped access checks). The endpoint enforces the same
+`MCP_REQUIRE_HTTPS` transport policy as `/mcp`: when `MCP_REQUIRE_HTTPS=1`,
+non-loopback plain-HTTP requests are rejected with HTTP 403 before token
+verification. Missing credentials, browser sessions, malformed or unknown
+tokens, and wrong secrets return HTTP 401 with
+`{"detail": "...", "code": "token_invalid"}`, even when optional browser
+authentication is enabled. After a secret matches, a rejected token can return
+`token_revoked`, `token_expired`, `profile_disabled`, or `owner_ineligible`
+(including a missing or inactive owner). HTTP 200, 401, and 403 all include
+`Cache-Control: private, no-store` and `X-Content-Type-Options: nosniff`;
+HTTP 401 also includes `WWW-Authenticate: Bearer`. The route returns 503
+during startup warm-up.
 
 **Long-running tools heartbeat, and the transport answers over SSE.** MCP clients do
 not wait indefinitely for a tool call: Claude Code applies an *idle* timeout — it aborts a
