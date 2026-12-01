@@ -483,11 +483,14 @@ class MemoryStore:
                 "t.default_notebook_id,t.expires_at,t.revoked_at,t.last_used_at,"
                 "t.created_at,t.allow_answer_links,"
                 "p.owner_id,p.name AS profile_name,p.status AS profile_status,"
+                "u.display_name AS owner_display_name,u.role AS owner_role,"
+                "u.status AS owner_status,"
                 "COALESCE((SELECT array_agg(n.notebook_id ORDER BY n.notebook_id COLLATE \"C\") "
                 "FROM agent_token_notebooks n WHERE n.token_id=t.id),ARRAY[]::text[]) "
                 "AS auth_notebook_ids "
                 "FROM agent_access_tokens t JOIN agent_profiles p "
-                "ON p.id=t.agent_profile_id WHERE t.id=%s",
+                "ON p.id=t.agent_profile_id LEFT JOIN users u ON u.id=p.owner_id "
+                "WHERE t.id=%s",
                 (token_id,),
             ).fetchone()
             if row is None:

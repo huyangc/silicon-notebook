@@ -832,7 +832,10 @@ class MemoryService:
             return "token_expired"
         if row["profile_status"] != "active":
             return "profile_disabled"
-        if self.owner_eligible is not None and not self.owner_eligible(row["owner_id"]):
+        if "owner_status" in row:
+            if row["owner_status"] != "active":
+                return "owner_ineligible"
+        elif self.owner_eligible is not None and not self.owner_eligible(row["owner_id"]):
             return "owner_ineligible"
         return ""
 
@@ -850,6 +853,8 @@ class MemoryService:
             profile_id=row["agent_profile_id"],
             profile_name=row["profile_name"],
             owner_id=row["owner_id"],
+            owner_display_name=row.get("owner_display_name"),
+            owner_role=row.get("owner_role"),
             scopes=[
                 str(scope) for scope in json.loads(row["scopes_json"] or "[]")
             ],

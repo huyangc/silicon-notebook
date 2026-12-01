@@ -1,4 +1,4 @@
-"""Public, machine-readable onboarding instructions for the Agent MCP.
+"""Agent MCP onboarding instructions and bearer identity lookup.
 
 The document deliberately contains deployment metadata but never a bearer
 token. A user hands this URL and the separately issued one-time token to an
@@ -8,14 +8,38 @@ an authenticated browser session first.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from typing import Literal
 
 from fastapi import APIRouter, Request
 from fastapi.responses import Response
+from pydantic import BaseModel
 
+from app.api.agent_bearer import agent_bearer_token, agent_token_failure
+from app.api.deps import memory_service
 from app.api.mcp_server import PUBLIC_TOOLS
 
 
 AGENT_MCP_ONBOARDING_PATH = "/api/agent-mcp/onboarding"
+_IDENTITY_OK_HEADERS = {
+    "Cache-Control": "private, no-store",
+    "X-Content-Type-Options": "nosniff",
+}
+_IDENTITY_AUTH_ERROR_HEADERS = {
+    **_IDENTITY_OK_HEADERS,
+    "WWW-Authenticate": "Bearer",
+}
+
+
+class AgentMcpIdentityResponse(BaseModel):
+    id: str
+    display_name: str
+    role: Literal["admin", "user"]
+    token_id: str
+    profile_id: str
+    profile_name: str
+    scopes: list[str]
+    default_notebook_id: str
+    notebook_ids: list[str]
 
 
 def render_agent_mcp_onboarding(
@@ -127,6 +151,38 @@ def agent_mcp_onboarding_router(
     public_tools: Sequence[str] = PUBLIC_TOOLS,
 ) -> APIRouter:
     router = APIRouter()
+
+    @router.get(
+        "/agent-mcp/me",
+        response_model=AgentMcpIdentityResponse,
+        responses={401: {"description": "Agent token rejected"}},
+    )
+    def agent_mcp_me(
+        request: Request, response: Response
+    ) -> AgentMcpIdentityResponse | Response:
+        raw_token = agent_bearer_token(request.headers.get("authorization", ""))
+        principal, reason = memory_service().resolve_agent_token_status(raw_token)
+        if principal is None:
+            return agent_token_failure(reason, headers=_IDENTITY_AUTH_ERROR_HEADERS)
+        if principal.owner_display_name is None or principal.owner_role not in (
+            "admin", "user"
+        ):
+            return agent_token_failure(
+                "owner_ineligible", headers=_IDENTITY_AUTH_ERROR_HEADERS
+            )
+
+        response.headers.update(_IDENTITY_OK_HEADERS)
+        return AgentMcpIdentityResponse(
+            id=principal.owner_id,
+            display_name=principal.owner_display_name,
+            role=principal.owner_role,
+            token_id=principal.token_id,
+            profile_id=principal.profile_id,
+            profile_name=principal.profile_name,
+            scopes=principal.scopes,
+            default_notebook_id=principal.default_notebook_id,
+            notebook_ids=principal.notebook_ids,
+        )
 
     @router.get(
         "/agent-mcp/onboarding",

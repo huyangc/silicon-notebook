@@ -2314,6 +2314,10 @@ def test_memory_agent_token_round_trip_uses_connection_cursor_batch(content_harn
     assert issued.scopes == ["read", "ask"]
     assert issued.copyable is False  # no plaintext stored for this one
     assert store.list_agent_tokens("user-content") == [issued]
+    auth_row = store.agent_token_auth_row(issued.id)
+    assert auth_row["owner_display_name"] == "Content"
+    assert auth_row["owner_role"] == "admin"
+    assert auth_row["owner_status"] == "active"
 
 
 def test_memory_agent_token_answer_links_bit_round_trips(content_harness):
