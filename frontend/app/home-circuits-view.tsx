@@ -235,13 +235,15 @@ export function HomeCircuitsView({
   }, [shared, groupProjects, personalProjects, query, sortMode]);
   const groupStripPage = useClientPagination(scopeGroups, HOME_CIRCUIT_GROUP_PAGE_SIZE, scope);
   const { setPage: setGroupStripPage } = groupStripPage;
-  const scopeGroupsRef = useRef(scopeGroups);
-  scopeGroupsRef.current = scopeGroups;
+  const activeGroupIndex = shared && activeGroupId
+    ? scopeGroups.findIndex((group) => group.id === activeGroupId)
+    : -1;
+  const activeGroupPage = activeGroupIndex >= 0
+    ? Math.floor(activeGroupIndex / HOME_CIRCUIT_GROUP_PAGE_SIZE)
+    : -1;
   useEffect(() => {
-    if (!shared || !activeGroupId) return;
-    const index = scopeGroupsRef.current.findIndex((group) => group.id === activeGroupId);
-    if (index >= 0) setGroupStripPage(Math.floor(index / HOME_CIRCUIT_GROUP_PAGE_SIZE));
-  }, [shared, activeGroupId, setGroupStripPage]);
+    if (activeGroupPage >= 0) setGroupStripPage(activeGroupPage);
+  }, [activeGroupPage, setGroupStripPage]);
   const page = useClientPagination(projects, NOTEBOOK_COLLECTION_PAGE_SIZE,
     JSON.stringify([scope, shared && activeGroupId, searchQuery, sortMode, viewMode]));
   const groupHref = `/canvas/?group=${encodeURIComponent(activeGroupId)}`;

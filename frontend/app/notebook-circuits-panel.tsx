@@ -105,6 +105,8 @@ export function NotebookCircuitsPanel({
   const [loading, setLoading] = useState(true);
   const [reloadTick, setReloadTick] = useState(0);
   const [previewEpoch, setPreviewEpoch] = useState(0);
+  const [manualRefresh, setManualRefresh] = useState(false);
+  const [refreshOutcome, setRefreshOutcome] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -376,10 +378,25 @@ export function NotebookCircuitsPanel({
 
   function handleRefresh() {
     clearCircuitPreviewCache();
+    setManualRefresh(true);
+    setRefreshOutcome("");
     setLoading(true);
     setPreviewEpoch((value) => value + 1);
     setReloadTick((value) => value + 1);
   }
+
+  useEffect(() => {
+    if (manualRefresh && !loading) {
+      setManualRefresh(false);
+      setRefreshOutcome(error ? "刷新失败" : "已刷新");
+    }
+  }, [manualRefresh, loading, error]);
+
+  useEffect(() => {
+    if (!refreshOutcome) return;
+    const timer = window.setTimeout(() => setRefreshOutcome(""), 2400);
+    return () => window.clearTimeout(timer);
+  }, [refreshOutcome]);
 
   return (
     <div className="circuit-lib-panel">
@@ -479,6 +496,11 @@ export function NotebookCircuitsPanel({
           >
             <RefreshCw size={14} className={loading ? "busy-spin" : undefined} aria-hidden="true" />
           </button>
+          {refreshOutcome && (
+            <span className="circuit-lib-refresh-outcome" role="status" aria-live="polite">
+              {refreshOutcome}
+            </span>
+          )}
         </div>
       </div>
 

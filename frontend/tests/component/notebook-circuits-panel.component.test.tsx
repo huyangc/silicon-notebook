@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { clearCircuitPreviewCache } from "../../app/circuit-preview-loader";
 import { NotebookCircuitsPanel } from "../../app/notebook-circuits-panel";
@@ -177,7 +177,7 @@ it("clamps to the previous page after removing the only item on page 2", async (
   expect(screen.queryByRole("navigation", { name: "电路工程分页" })).toBeNull();
 });
 
-it("disables refresh while loading and clears preview cache on manual refresh", async () => {
+it("disables refresh while loading, clears preview cache, and shows local refresh feedback", async () => {
   const meta = { id: "nb-1", name: "模拟电路", access: "owner", isAdmin: true };
   serveJson("notebook/notebooks/nb-1/projects?status=approved", {
     notebook: meta,
@@ -197,12 +197,22 @@ it("disables refresh while loading and clears preview cache on manual refresh", 
   const pending = Promise.withResolvers<unknown>();
   jsonResponses.set("notebook/notebooks/nb-1/projects?status=approved", () => pending.promise);
 
-  const refreshBtn = screen.getByRole("button", { name: "刷新电路库" });
-  fireEvent.click(refreshBtn);
-  expect(refreshBtn).toBeDisabled();
+  vi.useFakeTimers();
+  try {
+    const refreshBtn = screen.getByRole("button", { name: "刷新电路库" });
+    fireEvent.click(refreshBtn);
+    expect(refreshBtn).toBeDisabled();
 
-  pending.resolve({ notebook: meta, projects: makeProjects(1), pendingCount: 0 });
-  await screen.findByRole("heading", { name: "电路工程 01" });
-  await vi.waitFor(() => expect(readBlob).toHaveBeenCalledTimes(2));
-  expect(refreshBtn).toBeEnabled();
+    await act(async () => {
+      pending.resolve({ notebook: meta, projects: makeProjects(1), pendingCount: 0 });
+    });
+    expect(screen.getByText("已刷新")).toBeVisible();
+    expect(refreshBtn).toBeEnabled();
+    expect(readBlob).toHaveBeenCalledTimes(2);
+
+    act(() => vi.runOnlyPendingTimers());
+    expect(screen.queryByText("已刷新")).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
 });

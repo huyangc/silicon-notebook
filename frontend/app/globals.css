@@ -16084,6 +16084,12 @@ button.transfer-toolbar-unsure {
   flex-wrap: wrap;
 }
 
+.circuit-lib-refresh-outcome {
+  font-size: 12px;
+  color: var(--muted, #64748b);
+  white-space: nowrap;
+}
+
 .circuit-lib-pill {
   padding: 5px 12px;
   border-radius: 999px;
