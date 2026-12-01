@@ -5,13 +5,17 @@ import { HomeCircuitsToolbar, type CircuitSortMode, type CircuitViewMode } from 
 import { Pagination } from "./Pagination";
 import { cardTone, NOTEBOOK_COLLECTION_PAGE_SIZE } from "./notebook-collection-section";
 import { useClientPagination } from "./use-client-pagination";
-import Image from "next/image";
 import { CircuitBoard, ExternalLink, Globe, Users } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { requestCanvasBlob, requestCanvasJson } from "./api-client";
+import { requestCanvasJson } from "./api-client";
+import { clearCircuitPreviewCache } from "./circuit-preview-loader";
+import { CircuitPreviewThumb } from "./circuit-preview-thumb";
 import { toUserMessage } from "./errors";
 
 type CircuitsScope = "personal" | "groups" | "public";
+
+/** Number of group tabs rendered per page in the home circuit library strip. */
+const HOME_CIRCUIT_GROUP_PAGE_SIZE = 20;
 
 interface CircuitSummary {
   id: string;
@@ -50,44 +54,6 @@ function formatCircuitTime(value: string): string {
   });
 }
 
-function CircuitThumb({ previewPath, alt }: { previewPath: string; alt: string }) {
-  const [url, setUrl] = useState<string | null>(null);
-
-  useEffect(() => {
-    let active = true;
-    let objectUrl: string | null = null;
-    requestCanvasBlob(previewPath, { tag: "home-circuit-preview" })
-      .then((blob) => {
-        if (!active || !blob) return;
-        objectUrl = URL.createObjectURL(blob);
-        setUrl(objectUrl);
-      })
-      .catch(() => undefined);
-    return () => {
-      active = false;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
-  }, [previewPath]);
-
-  if (!url) {
-    return (
-      <div className="home-circuit-thumb-placeholder">
-        <CircuitBoard size={26} aria-hidden="true" />
-      </div>
-    );
-  }
-  return (
-    <Image
-      className="home-circuit-thumb-img"
-      src={url}
-      alt={alt}
-      width={320}
-      height={180}
-      unoptimized
-    />
-  );
-}
-
 export function HomeCircuitsView({
   isSystemAdmin,
   onOpenGroups,
@@ -111,6 +77,7 @@ export function HomeCircuitsView({
   const [groupsError, setGroupsError] = useState("");
   const [groupError, setGroupError] = useState("");
   const [reloadTick, setReloadTick] = useState(0);
+  const [previewEpoch, setPreviewEpoch] = useState(0);
   const [viewMode, setViewMode] = useState<CircuitViewMode>("grid");
   const [sortMode, setSortMode] = useState<CircuitSortMode>("recent");
   const [searchQuery, setSearchQuery] = useState("");
@@ -250,20 +217,38 @@ export function HomeCircuitsView({
   const query = searchQuery.trim().toLocaleLowerCase();
   const projects = useMemo(() => {
     const source = shared ? groupProjects : personalProjects;
-    return source.filter((project) => {
+    const filtered = source.filter((project) => {
       const fields = shared
         ? [project.name, project.authorName, project.description]
         : [project.name];
       return fields.some((field) => (field || "").toLocaleLowerCase().includes(query));
-    }).sort((a, b) => sortMode === "name"
-      ? (a.name || "未命名电路").localeCompare(b.name || "未命名电路", "zh-CN")
-      : timestamp(b.updatedAt) - timestamp(a.updatedAt));
+    });
+    if (sortMode === "name") {
+      return [...filtered].sort((a, b) =>
+        (a.name || "未命名电路").localeCompare(b.name || "未命名电路", "zh-CN"),
+      );
+    }
+    return filtered
+      .map((project) => ({ project, updated: timestamp(project.updatedAt) }))
+      .sort((a, b) => b.updated - a.updated)
+      .map((entry) => entry.project);
   }, [shared, groupProjects, personalProjects, query, sortMode]);
+  const groupStripPage = useClientPagination(scopeGroups, HOME_CIRCUIT_GROUP_PAGE_SIZE, scope);
+  const { setPage: setGroupStripPage } = groupStripPage;
+  const scopeGroupsRef = useRef(scopeGroups);
+  scopeGroupsRef.current = scopeGroups;
+  useEffect(() => {
+    if (!shared || !activeGroupId) return;
+    const index = scopeGroupsRef.current.findIndex((group) => group.id === activeGroupId);
+    if (index >= 0) setGroupStripPage(Math.floor(index / HOME_CIRCUIT_GROUP_PAGE_SIZE));
+  }, [shared, activeGroupId, setGroupStripPage]);
   const page = useClientPagination(projects, NOTEBOOK_COLLECTION_PAGE_SIZE,
     JSON.stringify([scope, shared && activeGroupId, searchQuery, sortMode, viewMode]));
   const groupHref = `/canvas/?group=${encodeURIComponent(activeGroupId)}`;
 
   function refresh() {
+    clearCircuitPreviewCache();
+    setPreviewEpoch((value) => value + 1);
     setManualRefresh(true);
     setOutcome("");
     setLoadingPersonal(true);
@@ -315,7 +300,16 @@ export function HomeCircuitsView({
     return (
       <article key={project.id} className={`notebook-card home-circuit-card ${cardTone(page.page * page.pageSize + index)}`}>
         <a className="home-circuit-card-main" href={href}>
-          <div className="home-circuit-thumb"><CircuitThumb key={previewPath} previewPath={previewPath} alt="" /></div>
+          <div className="home-circuit-thumb">
+            <CircuitPreviewThumb
+              key={`${previewPath}:${previewEpoch}`}
+              previewPath={previewPath}
+              alt=""
+              tag="home-circuit-preview"
+              imgClassName="home-circuit-thumb-img"
+              placeholderClassName="home-circuit-thumb-placeholder"
+            />
+          </div>
           <Title className="home-circuit-card-title">{name}</Title>
           {shared && project.description && <p className="home-circuit-description">{project.description}</p>}
         </a>
@@ -394,13 +388,23 @@ export function HomeCircuitsView({
         </div>
       </div>
       {shared && !groupsError && !loadingGroups && <>
-        {scopeGroups.length > 1 && <div className="home-circuits-group-strip" role="tablist" aria-label="选择群组">
-          {scopeGroups.map((group) => <button type="button" role="tab" className="home-circuits-group-tab"
-            aria-selected={activeGroupId === group.id} key={group.id}
-            onClick={() => (scope === "public" ? setSelectedPublicGroupId : setSelectedPrivateGroupId)(group.id)}>
-            {group.name}<span className="home-circuits-count-muted">{group.approvedProjectCount}</span>
-          </button>)}
-        </div>}
+        {scopeGroups.length > 1 && <>
+          <div className="home-circuits-group-strip" role="tablist" aria-label="选择群组">
+            {groupStripPage.pageItems.map((group) => <button type="button" role="tab" className="home-circuits-group-tab"
+              aria-selected={activeGroupId === group.id} key={group.id}
+              onClick={() => (scope === "public" ? setSelectedPublicGroupId : setSelectedPrivateGroupId)(group.id)}>
+              {group.name}<span className="home-circuits-count-muted">{group.approvedProjectCount}</span>
+            </button>)}
+          </div>
+          <Pagination
+            compact
+            page={groupStripPage.page}
+            pageSize={groupStripPage.pageSize}
+            total={groupStripPage.total}
+            onPage={groupStripPage.setPage}
+            label="群组列表分页"
+          />
+        </>}
         {activeGroup && <div className="home-circuits-group-banner">
           <div>
             <div className="home-circuits-group-title-row"><h2>{activeGroup.name}</h2>

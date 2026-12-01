@@ -1,10 +1,14 @@
 "use client";
 
-import Image from "next/image";
 import { CircuitBoard, ExternalLink, Plus, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { requestCanvasBlob, requestCanvasJson } from "./api-client";
+import { requestCanvasJson } from "./api-client";
+import { clearCircuitPreviewCache } from "./circuit-preview-loader";
+import { CircuitPreviewThumb } from "./circuit-preview-thumb";
 import { toUserMessage } from "./errors";
+import { NOTEBOOK_COLLECTION_PAGE_SIZE } from "./notebook-collection-section";
+import { Pagination } from "./Pagination";
+import { useClientPagination } from "./use-client-pagination";
 import { label } from "./vocabulary";
 
 type LibraryKind = "projects" | "components";
@@ -84,54 +88,6 @@ function formatTime(value: string): string {
   });
 }
 
-function CircuitPreviewThumb({
-  notebookId,
-  projectId,
-  alt,
-}: {
-  notebookId: string;
-  projectId: string;
-  alt: string;
-}) {
-  const [url, setUrl] = useState<string | null>(null);
-  useEffect(() => {
-    let active = true;
-    let objectUrl: string | null = null;
-    requestCanvasBlob(
-      `notebook/notebooks/${encodeURIComponent(notebookId)}/projects/${encodeURIComponent(projectId)}/preview.svg`,
-      { tag: "canvas-circuit-preview" },
-    )
-      .then((blob) => {
-        if (!active || !blob) return;
-        objectUrl = URL.createObjectURL(blob);
-        setUrl(objectUrl);
-      })
-      .catch(() => undefined);
-    return () => {
-      active = false;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
-  }, [notebookId, projectId]);
-
-  if (!url) {
-    return (
-      <div className="circuit-lib-thumb-placeholder">
-        <CircuitBoard size={26} aria-hidden="true" />
-      </div>
-    );
-  }
-  return (
-    <Image
-      className="circuit-lib-thumb-img"
-      src={url}
-      alt={alt}
-      width={320}
-      height={180}
-      unoptimized
-    />
-  );
-}
-
 export function NotebookCircuitsPanel({
   notebookId,
   notebookName,
@@ -148,6 +104,7 @@ export function NotebookCircuitsPanel({
   const [pendingComponentCount, setPendingComponentCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [reloadTick, setReloadTick] = useState(0);
+  const [previewEpoch, setPreviewEpoch] = useState(0);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -207,6 +164,10 @@ export function NotebookCircuitsPanel({
 
   useEffect(() => {
     void loadLibrary();
+    const seq = loadSeqRef.current;
+    return () => {
+      loadSeqRef.current = seq + 1;
+    };
   }, [loadLibrary, reloadTick]);
 
   useEffect(() => {
@@ -401,6 +362,24 @@ export function NotebookCircuitsPanel({
 
   const pendingTotal =
     kind === "projects" ? pendingProjectCount : pendingComponentCount;
+  const paginationResetKey = `${notebookId}|${filter}|${kind}`;
+  const projectPage = useClientPagination(
+    projects,
+    NOTEBOOK_COLLECTION_PAGE_SIZE,
+    paginationResetKey,
+  );
+  const componentPage = useClientPagination(
+    components,
+    NOTEBOOK_COLLECTION_PAGE_SIZE,
+    paginationResetKey,
+  );
+
+  function handleRefresh() {
+    clearCircuitPreviewCache();
+    setLoading(true);
+    setPreviewEpoch((value) => value + 1);
+    setReloadTick((value) => value + 1);
+  }
 
   return (
     <div className="circuit-lib-panel">
@@ -495,9 +474,10 @@ export function NotebookCircuitsPanel({
             className="icon-button compact"
             title="刷新"
             aria-label="刷新电路库"
-            onClick={() => { void loadLibrary(); }}
+            disabled={loading}
+            onClick={handleRefresh}
           >
-            <RefreshCw size={14} aria-hidden="true" />
+            <RefreshCw size={14} className={loading ? "busy-spin" : undefined} aria-hidden="true" />
           </button>
         </div>
       </div>
@@ -642,16 +622,22 @@ export function NotebookCircuitsPanel({
             </p>
           </div>
         ) : (
-          <div className="circuit-lib-grid">
-            {projects.map((item) => (
-              <article className="circuit-lib-card" key={item.id}>
-                <div className="circuit-lib-thumb">
-                  <CircuitPreviewThumb
-                    notebookId={notebookId}
-                    projectId={item.id}
-                    alt={item.name}
-                  />
-                </div>
+          <>
+            <div className="circuit-lib-grid">
+              {projectPage.pageItems.map((item) => {
+                const previewPath = `notebook/notebooks/${encodeURIComponent(notebookId)}/projects/${encodeURIComponent(item.id)}/preview.svg`;
+                return (
+                  <article className="circuit-lib-card" key={item.id}>
+                    <div className="circuit-lib-thumb">
+                      <CircuitPreviewThumb
+                        key={`${previewPath}:${previewEpoch}`}
+                        previewPath={previewPath}
+                        alt={item.name}
+                        tag="canvas-circuit-preview"
+                        imgClassName="circuit-lib-thumb-img"
+                        placeholderClassName="circuit-lib-thumb-placeholder"
+                      />
+                    </div>
                 <div className="circuit-lib-card-head">
                   <h4>{item.name}</h4>
                   <span className={`circuit-lib-status status-${item.status}`}>
@@ -717,10 +703,19 @@ export function NotebookCircuitsPanel({
                       {item.status === "approved" ? "移除" : "撤回"}
                     </button>
                   )}
-                </div>
-              </article>
-            ))}
-          </div>
+                  </div>
+                </article>
+                );
+              })}
+            </div>
+            <Pagination
+              page={projectPage.page}
+              pageSize={projectPage.pageSize}
+              total={projectPage.total}
+              onPage={projectPage.setPage}
+              label="电路工程分页"
+            />
+          </>
         )
       ) : components.length === 0 ? (
         <div className="circuit-lib-empty">
@@ -735,9 +730,10 @@ export function NotebookCircuitsPanel({
           <p>在电路画布中创建自定义器件后，可以发布到本笔记本供成员复用。</p>
         </div>
       ) : (
-        <div className="circuit-lib-grid">
-          {components.map((item) => (
-            <article className="circuit-lib-card" key={item.id}>
+        <>
+          <div className="circuit-lib-grid">
+            {componentPage.pageItems.map((item) => (
+              <article className="circuit-lib-card" key={item.id}>
               <div className="circuit-lib-card-head">
                 <h4>{item.name}</h4>
                 <span className={`circuit-lib-status status-${item.status}`}>
@@ -807,6 +803,14 @@ export function NotebookCircuitsPanel({
             </article>
           ))}
         </div>
+        <Pagination
+          page={componentPage.page}
+          pageSize={componentPage.pageSize}
+          total={componentPage.total}
+          onPage={componentPage.setPage}
+          label="器件库分页"
+        />
+        </>
       )}
     </div>
   );

@@ -1,12 +1,16 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
+import { clearCircuitPreviewCache } from "../../app/circuit-preview-loader";
 import { HomeCircuitsView } from "../../app/home-circuits-view";
 
-const { read } = vi.hoisted(() => ({ read: vi.fn<(path: string) => Promise<unknown>>() }));
+const { read, readBlob } = vi.hoisted(() => ({
+  read: vi.fn<(path: string) => Promise<unknown>>(),
+  readBlob: vi.fn<(path: string) => Promise<Blob | null>>(),
+}));
 vi.mock("../../app/api-client", () => ({
   requestCanvasJson: read,
-  requestCanvasBlob: async () => null,
+  requestCanvasBlob: readBlob,
 }));
 
 function project(name: string, updatedAt: string, id = name) {
@@ -28,6 +32,7 @@ function serve(path: string, data: unknown) {
 }
 
 beforeEach(() => {
+  clearCircuitPreviewCache();
   responses.clear();
   serve("projects", { projects: [alpha, zeta] });
   serve("notebook/groups", { groups: [] });
@@ -36,6 +41,7 @@ beforeEach(() => {
     if (!response) throw new Error(`测试未配置接口 ${path}`);
     return response();
   });
+  readBlob.mockReset().mockResolvedValue(null);
 });
 
 function mount(isSystemAdmin = false) {
@@ -236,4 +242,55 @@ it.each([false, true])("offers appropriate actions for empty libraries (administ
   else expect(publicState).not.toHaveTextContent(/创建|新建/);
   fireEvent.click(within(publicState).getByRole("button", { name: "前往群组页面" }));
   expect(openGroups).toHaveBeenCalledTimes(2);
+});
+
+it("paginates the group selector strip when a scope has more than 20 groups", async () => {
+  const manyGroups = Array.from({ length: 23 }, (_, i) => group(`g-${i + 1}`, `电路群组 ${String(i + 1).padStart(2, "0")}`));
+  serve("notebook/groups", { groups: manyGroups });
+  serve("notebook/groups/g-1/projects?status=approved", { projects: [] });
+  serve("notebook/groups/g-21/projects?status=approved", {
+    projects: [{ ...alpha, name: "第21组电路", authorId: "lin", authorName: "Lin", description: "", status: "approved" }],
+  });
+
+  mount();
+  await screen.findByRole("heading", { name: "Alpha" });
+  selectScope(/群组电路库/);
+  await screen.findByRole("heading", { name: "电路群组 01", level: 2 });
+
+  const strip = screen.getByRole("tablist", { name: "选择群组" });
+  expect(within(strip).getAllByRole("tab")).toHaveLength(20);
+  expect(within(strip).queryByRole("tab", { name: /电路群组 21/ })).toBeNull();
+
+  const groupPager = screen.getByRole("navigation", { name: "群组列表分页" });
+  fireEvent.click(within(groupPager).getByRole("button", { name: "下一页" }));
+  expect(within(strip).getAllByRole("tab")).toHaveLength(3);
+
+  fireEvent.click(within(strip).getByRole("tab", { name: /电路群组 21/ }));
+  expect(await screen.findByRole("heading", { name: "第21组电路" })).toBeVisible();
+});
+
+it("reuses cached previews across view switches and invalidates them on manual refresh", async () => {
+  readBlob.mockResolvedValue(new Blob(["<svg/>"], { type: "image/svg+xml" }));
+  const origCreate = URL.createObjectURL;
+  const origRevoke = URL.revokeObjectURL;
+  URL.createObjectURL = vi.fn(() => "blob:home-preview");
+  URL.revokeObjectURL = vi.fn();
+  serve("projects", { projects: [alpha] });
+  const { unmount } = render(<HomeCircuitsView isSystemAdmin={false} onOpenGroups={vi.fn()} />);
+  try {
+    await screen.findByRole("heading", { name: "Alpha" });
+    await vi.waitFor(() => expect(readBlob).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(screen.getByRole("button", { name: "列表视图" }));
+    fireEvent.click(screen.getByRole("button", { name: "卡片视图" }));
+    await screen.findByRole("heading", { name: "Alpha" });
+    expect(readBlob).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "刷新" }));
+    await vi.waitFor(() => expect(readBlob).toHaveBeenCalledTimes(2));
+  } finally {
+    unmount();
+    URL.createObjectURL = origCreate;
+    URL.revokeObjectURL = origRevoke;
+  }
 });
