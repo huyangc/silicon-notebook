@@ -2,7 +2,7 @@
 
 import { FormEvent, KeyboardEvent as ReactKeyboardEvent, MouseEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { AlertTriangle, ArrowLeft, BarChart3, CircuitBoard, Cpu, Database, ExternalLink, GitMerge, LayoutDashboard, LayoutGrid, Link2, List as ListIcon, Loader2, Network, PanelLeftClose, PanelLeftOpen, Plus, ScrollText, Settings, Share2, Sparkles, Table2, Trash2, Users, X } from "lucide-react";
+import { AlertTriangle, ArrowLeft, BarChart3, CircuitBoard, Cpu, Database, ExternalLink, GitMerge, LayoutDashboard, LayoutGrid, Link2, List as ListIcon, Loader2, Network, PanelLeftClose, PanelLeftOpen, Plus, ScrollText, Search, Settings, Share2, Sparkles, Table2, Trash2, Users, X } from "lucide-react";
 import "katex/dist/katex.min.css";
 import { AnswerView, LatexText, ReasoningTracePanel } from "./answer-panel";
 import type { RankingRebuildPhase } from "./ranking-failure-notice";
@@ -5279,10 +5279,6 @@ export default function Home() {
             <div className="library-actions" ref={setCircuitToolbarTarget}>
               {(homeTab === "notebooks" || !homeCircuitsAvailable) && (
                 <>
-                  <div className={`collection-search ${notebookCollection.searchQuery ? "search-open" : ""}`}>
-                    <button className="icon-button" title="搜索">⌕</button>
-                    <input value={notebookCollection.searchQuery} onChange={(event) => notebookCollection.updateSearchQuery(event.target.value)} type="search" placeholder="搜索笔记本、来源、元素" />
-                  </div>
                   <div className="segmented" aria-label="显示方式">
                     {[
                       { id: "grid", icon: <LayoutGrid size={16} />, title: "卡片视图" },
@@ -5338,9 +5334,21 @@ export default function Home() {
             onOpen={() => { focusDeletion(""); notebookDeletions.reload(); }}
           />
 
-          <section className="collection-title">
-            <h1>我的笔记本</h1>
-            {notebookCollection.searchQuery && <p>{notebookCollection.visibleRows.length} 个笔记本，搜索 “{notebookCollection.searchQuery}”</p>}
+          <section className="collection-title collection-title-with-search">
+            <div className="collection-title-heading">
+              <h1>我的笔记本</h1>
+              {notebookCollection.searchQuery && <p>{notebookCollection.visibleRows.length} 个笔记本，搜索 “{notebookCollection.searchQuery}”</p>}
+            </div>
+            <label className="collection-search">
+              <Search size={16} aria-hidden="true" className="collection-search-icon" />
+              <input
+                value={notebookCollection.searchQuery}
+                onChange={(event) => notebookCollection.updateSearchQuery(event.target.value)}
+                type="search"
+                aria-label="搜索笔记本、来源、元素"
+                placeholder="搜索笔记本、来源、元素"
+              />
+            </label>
           </section>
 
           <NotebookCollectionSection

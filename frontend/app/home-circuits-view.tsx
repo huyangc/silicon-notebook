@@ -5,7 +5,7 @@ import { HomeCircuitsToolbar, type CircuitSortMode, type CircuitViewMode } from 
 import { Pagination } from "./Pagination";
 import { cardTone, NOTEBOOK_COLLECTION_PAGE_SIZE } from "./notebook-collection-section";
 import { useClientPagination } from "./use-client-pagination";
-import { CircuitBoard, ExternalLink, Globe, Users } from "lucide-react";
+import { CircuitBoard, ExternalLink, Globe, Search, Users } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { requestCanvasJson } from "./api-client";
 import { clearCircuitPreviewCache } from "./circuit-preview-loader";
@@ -272,7 +272,7 @@ export function HomeCircuitsView({
     return () => window.clearTimeout(timer);
   }, [outcome]);
 
-  const toolbar = <HomeCircuitsToolbar searchQuery={searchQuery} onSearchChange={setSearchQuery}
+  const toolbar = <HomeCircuitsToolbar
     viewMode={viewMode} onViewModeChange={setViewMode} sortMode={sortMode} onSortModeChange={setSortMode}
     loading={loading} refreshLabel={outcome} onRefresh={refresh} />;
   const publicBadge = scope === "public" && <span className="group-chip">公共</span>;
@@ -371,9 +371,21 @@ export function HomeCircuitsView({
         <div className="library-actions home-circuits-fallback-toolbar">{toolbar}</div>
       )}
       {toolbarTarget && createPortal(toolbar, toolbarTarget)}
-      <div className="collection-title">
-        <h1>我的电路库</h1>
-        <p>{query && !error && !scopeLoading ? `找到 ${page.total} 个匹配的电路` : "浏览你的云端电路、群组共享电路和公共电路库。"}</p>
+      <div className="collection-title collection-title-with-search">
+        <div className="collection-title-heading">
+          <h1>我的电路库</h1>
+          <p>{query && !error && !scopeLoading ? `找到 ${page.total} 个匹配的电路` : "浏览你的云端电路、群组共享电路和公共电路库。"}</p>
+        </div>
+        <label className="collection-search">
+          <Search size={16} aria-hidden="true" className="collection-search-icon" />
+          <input
+            type="search"
+            value={searchQuery}
+            aria-label="搜索电路、作者、说明"
+            placeholder="搜索电路、作者、说明"
+            onChange={(event) => setSearchQuery(event.target.value)}
+          />
+        </label>
       </div>
       <div className="home-circuits-scope-bar">
         <div className="home-circuits-scope-tabs" role="tablist" aria-label="电路库范围">
