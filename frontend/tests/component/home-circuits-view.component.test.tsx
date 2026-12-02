@@ -246,6 +246,87 @@ it("preserves personal totalAll on the scope tab badge while searching server-pa
   expect(screen.queryByRole("navigation", { name: "电路分页" })).toBeNull();
 });
 
+it("keeps a stable error state when a server-paged group search fails instead of looping", async () => {
+  const pubGroup = { ...group("pub-err", "公共错误组", true), approvedProjectCount: 100 };
+  serve("notebook/groups", { groups: [pubGroup] });
+  let badCalls = 0;
+  responses.set("notebook/groups/pub-err/projects?status=approved", async (fullPath) => {
+    const params = new URLSearchParams(fullPath.split("?")[1] ?? "");
+    if (params.get("q") === "boom") {
+      badCalls += 1;
+      throw new Error("search failed");
+    }
+    return {
+      projects: [{
+        id: "p-1", name: "正常电路", updatedAt: "2026-01-01",
+        authorId: "lin", authorName: "Lin", description: "", status: "approved",
+      }],
+      total: 100,
+      totalCount: 100,
+      page: 1,
+      pageSize: 24,
+    };
+  });
+
+  mount();
+  await screen.findByRole("heading", { name: "Alpha" });
+  selectScope(/公共电路库/);
+  await screen.findByRole("heading", { name: "正常电路" });
+
+  filter("boom");
+  expect(await screen.findByRole("alert")).toBeVisible();
+  // Wait a tick to ensure no automatic retry loop occurs.
+  await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+  expect(badCalls).toBe(1);
+  expect(screen.getByRole("alert")).toBeVisible();
+});
+
+it("clears loading state when cancelling an in-flight personal search back to cached page 1", async () => {
+  const inflight = Promise.withResolvers<unknown>();
+  responses.set("projects", async (fullPath) => {
+    const params = new URLSearchParams(fullPath.split("?")[1] ?? "");
+    if (params.get("q") === "slow") return inflight.promise;
+    return { projects: [alpha], total: 50, totalAll: 50, page: 1, pageSize: 24 };
+  });
+
+  mount();
+  await screen.findByRole("heading", { name: "Alpha" });
+
+  filter("slow");
+  await vi.waitFor(() => expect(read.mock.calls.some(([p]) => p.includes("q=slow"))).toBe(true));
+
+  // Clear search while the slow request is still in flight; cached page 1 must render without hanging.
+  filter("");
+  expect(await screen.findByRole("heading", { name: "Alpha" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "刷新" })).toBeEnabled();
+});
+
+it("commits server page reset when toggling grid -> list -> grid from page 2", async () => {
+  responses.set("projects", async (fullPath) => {
+    const params = new URLSearchParams(fullPath.split("?")[1] ?? "");
+    const page = Number(params.get("page") ?? "1");
+    return {
+      projects: [project(`第${page}页电路`, "2026-01-01", `p-${page}`)],
+      total: 50,
+      totalAll: 50,
+      page,
+      pageSize: 24,
+    };
+  });
+
+  mount();
+  await screen.findByRole("heading", { name: "第1页电路" });
+  fireEvent.click(within(screen.getByRole("navigation", { name: "电路分页" })).getByRole("button", { name: "下一页" }));
+  expect(await screen.findByRole("heading", { name: "第2页电路" })).toBeVisible();
+
+  fireEvent.click(screen.getByRole("button", { name: "列表视图" }));
+  expect(await screen.findByText("第1页电路")).toBeVisible();
+
+  fireEvent.click(screen.getByRole("button", { name: "卡片视图" }));
+  expect(await screen.findByRole("heading", { name: "第1页电路" })).toBeVisible();
+  expect(screen.queryByRole("heading", { name: "第2页电路" })).toBeNull();
+});
+
 it("switches groups and public libraries, preserves deep links, and searches authors and descriptions", async () => {
   serve("notebook/groups", { groups: [group("a", "第一组"), group("b/c", "第二组"), group("p", "公共组", true)] });
   serve("notebook/groups/a/projects?status=approved", { projects: [] });

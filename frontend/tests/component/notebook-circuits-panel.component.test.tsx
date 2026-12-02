@@ -298,4 +298,9 @@ it("pages projects and components from server-side pagination responses with tru
   fireEvent.click(within(screen.getByRole("navigation", { name: "器件库分页" })).getByRole("button", { name: "下一页" }));
   expect(await screen.findByRole("heading", { name: "服务端器件 25" })).toBeVisible();
   expect(readJson.mock.calls.some(([p]) => p.includes("/components?") && p.includes("limit=24") && p.includes("offset=24"))).toBe(true);
+
+  // Returning to projects tab starts on page 1 rather than resurrecting page 2.
+  fireEvent.click(screen.getByRole("tab", { name: "电路工程（500）" }));
+  expect(await screen.findByRole("heading", { name: "服务端工程 1" })).toBeVisible();
+  expect(screen.queryByRole("heading", { name: "服务端工程 25" })).toBeNull();
 });
