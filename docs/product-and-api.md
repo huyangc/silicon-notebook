@@ -960,7 +960,11 @@ by scrolling an unbounded page; the few exceptions are enumerated under
 
 **Server-paged** lists request one page at a time: the notebook source list (50),
 the Knowledge browser (50), Memory (20), admin Question analysis (50), the Parsing
-issues sheet (50, `offset` + `total`), and source-detail elements (40). Load-more
+issues sheet (50, `offset` + `total`), source-detail elements (40), the Home circuit
+library (24 per page via auto-canvas `page`/`pageSize`, server-side search/sort, and
+`includeStats=0`, falling back to client paging on older auto-canvas servers), and
+the Notebook circuit library (24 per page for projects via `page`/`pageSize` and
+components via `limit`/`offset`, with the same legacy fallback). Load-more
 lists append the next page: the `/dev/logs` Activity stream and a Scope-column
 notebook's sources (50 each), the Wish wall, Agent profiles and tokens, command
 catalog candidates, a hub concept's members, and Knowhow table history.
@@ -976,9 +980,7 @@ of an empty one. Page sizes:
 | Surface | Per page | Returns to page 1 when |
 | --- | --- | --- |
 | Home collection — 我的笔记本 and 群组 sections (grid and list, each section independent) | 24 | filter tab, search query, sort, or view mode changes |
-| Home circuit library — personal cloud circuits or approved projects in the selected group or public library. Cards and list rows support name search (also author and description for shared circuits) and sorting by latest update or name. | 24 | scope, selected group, search query, sort, or view mode changes |
 | Home circuit library — group selector strip (private or public groups when a scope has more than one group) | 20 | scope changes; the selected group turns the strip to its page |
-| Notebook circuit library — circuits and custom components in a notebook's Circuits tab | 24 | notebook, library kind (projects/components), or status filter changes |
 | 已分享 modal — shared notebooks; each notebook's read-only link members | 20 | the modal reopens |
 | Ask conversation history (the 历史 popover; the left column once the source panel is collapsed) | 20 | the panel reopens or the source panel is collapsed again |
 | Knowledge browser — duplicate groups | 20 | the object type tab changes |

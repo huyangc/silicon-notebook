@@ -3,6 +3,12 @@
 import { CircuitBoard, ExternalLink, Plus, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { requestCanvasJson } from "./api-client";
+import {
+  buildCircuitComponentsQuery,
+  buildCircuitProjectsQuery,
+  clampedServerPage,
+  resolveServerTotal,
+} from "./circuit-library-pagination";
 import { clearCircuitPreviewCache } from "./circuit-preview-loader";
 import { CircuitPreviewThumb } from "./circuit-preview-thumb";
 import { toUserMessage } from "./errors";
@@ -30,6 +36,7 @@ interface CircuitProjectItem {
   name: string;
   description: string;
   status: ItemStatus;
+  previewRevision?: string;
   reviewerName: string | null;
   reviewNote: string;
   updatedAt: string;
@@ -99,7 +106,10 @@ export function NotebookCircuitsPanel({
   const [filter, setFilter] = useState<LibraryFilter>("approved");
   const [meta, setMeta] = useState<NotebookSpaceMeta | null>(null);
   const [projects, setProjects] = useState<CircuitProjectItem[]>([]);
+  const [projectServerTotal, setProjectServerTotal] = useState<number | null>(null);
   const [components, setComponents] = useState<CircuitComponentItem[]>([]);
+  const [componentServerTotal, setComponentServerTotal] = useState<number | null>(null);
+  const [serverPageState, setServerPageState] = useState({ key: "", page: 0 });
   const [pendingProjectCount, setPendingProjectCount] = useState(0);
   const [pendingComponentCount, setPendingComponentCount] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -109,6 +119,7 @@ export function NotebookCircuitsPanel({
   const [refreshOutcome, setRefreshOutcome] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState("");
+  const [libraryError, setLibraryError] = useState("");
   const [notice, setNotice] = useState("");
   const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({});
 
@@ -127,6 +138,14 @@ export function NotebookCircuitsPanel({
   const importSeqRef = useRef(0);
 
   const canAdmin = Boolean(meta?.isAdmin);
+  const paginationResetKey = `${notebookId}|${filter}|${kind}`;
+  const currentServerPage = serverPageState.key === paginationResetKey ? serverPageState.page : 0;
+  function setCurrentServerPage(nextPage: number) {
+    setServerPageState({ key: paginationResetKey, page: Math.max(0, nextPage) });
+  }
+
+  const projectQueryPage = kind === "projects" && projectServerTotal !== null ? currentServerPage : 0;
+  const componentQueryPage = kind === "components" && componentServerTotal !== null ? currentServerPage : 0;
 
   const loadLibrary = useCallback(async () => {
     const seq = ++loadSeqRef.current;
@@ -135,39 +154,77 @@ export function NotebookCircuitsPanel({
     if (loadedScopeKeyRef.current !== scopeKey) {
       setProjects([]);
       setComponents([]);
+      setProjectServerTotal(null);
+      setComponentServerTotal(null);
     }
     setError("");
+    setLibraryError("");
+    const projectsQs = buildCircuitProjectsQuery({
+      status: filter,
+      page: projectQueryPage,
+      pageSize: NOTEBOOK_COLLECTION_PAGE_SIZE,
+    });
+    const componentsQs = buildCircuitComponentsQuery({
+      status: filter,
+      page: componentQueryPage,
+      pageSize: NOTEBOOK_COLLECTION_PAGE_SIZE,
+    });
     try {
       const [projData, compData] = await Promise.all([
         canvasJson<{
           notebook: NotebookSpaceMeta;
           projects: CircuitProjectItem[];
+          total?: number;
+          totalCount?: number;
           pendingCount?: number;
         }>(
-          `notebook/notebooks/${encodeURIComponent(notebookId)}/projects?status=${encodeURIComponent(filter)}`,
+          `notebook/notebooks/${encodeURIComponent(notebookId)}/projects?${projectsQs}`,
         ),
         canvasJson<{
           notebook: NotebookSpaceMeta;
           components: CircuitComponentItem[];
+          total?: number;
+          totalCount?: number;
           pendingCount?: number;
         }>(
-          `notebook/notebooks/${encodeURIComponent(notebookId)}/components?status=${encodeURIComponent(filter)}`,
+          `notebook/notebooks/${encodeURIComponent(notebookId)}/components?${componentsQs}`,
         ),
       ]);
       if (loadSeqRef.current !== seq) return;
       loadedScopeKeyRef.current = scopeKey;
+      const nextProjects = Array.isArray(projData.projects) ? projData.projects : [];
+      const nextComponents = Array.isArray(compData.components) ? compData.components : [];
+      const nextProjectTotal = resolveServerTotal(projData);
+      const nextComponentTotal = resolveServerTotal(compData);
       setMeta(projData.notebook);
-      setProjects(projData.projects);
-      setComponents(compData.components);
+      setProjects(nextProjects);
+      setComponents(nextComponents);
+      setProjectServerTotal(nextProjectTotal);
+      setComponentServerTotal(nextComponentTotal);
       setPendingProjectCount(projData.pendingCount ?? 0);
       setPendingComponentCount(compData.pendingCount ?? 0);
+
+      if (nextProjectTotal !== null) {
+        const clamped = clampedServerPage(projectQueryPage, nextProjectTotal, NOTEBOOK_COLLECTION_PAGE_SIZE);
+        if (clamped !== projectQueryPage) {
+          setServerPageState((prev) => (prev.page === projectQueryPage ? { ...prev, page: clamped } : prev));
+        }
+      }
+      if (nextComponentTotal !== null) {
+        const clamped = clampedServerPage(componentQueryPage, nextComponentTotal, NOTEBOOK_COLLECTION_PAGE_SIZE);
+        if (clamped !== componentQueryPage) {
+          setServerPageState((prev) => (prev.page === componentQueryPage ? { ...prev, page: clamped } : prev));
+        }
+      }
     } catch (err) {
       if (loadSeqRef.current !== seq) return;
-      setError(toUserMessage(err, "无法加载电路库，请确认电路画布服务已启动。"));
+      const msg = toUserMessage(err, "无法加载电路库，请确认电路画布服务已启动。");
+      setError(msg);
+      setLibraryError(msg);
     } finally {
       if (loadSeqRef.current === seq) setLoading(false);
     }
-  }, [notebookId, filter]);
+  }, [notebookId, filter, projectQueryPage, componentQueryPage]);
 
   useEffect(() => {
     void loadLibrary();
@@ -369,17 +426,27 @@ export function NotebookCircuitsPanel({
 
   const pendingTotal =
     kind === "projects" ? pendingProjectCount : pendingComponentCount;
-  const paginationResetKey = `${notebookId}|${filter}|${kind}`;
-  const projectPage = useClientPagination(
-    projects,
+  const projectServerPaged = projectServerTotal !== null;
+  const componentServerPaged = componentServerTotal !== null;
+  const clientProjectPage = useClientPagination(
+    projectServerPaged ? [] : projects,
     NOTEBOOK_COLLECTION_PAGE_SIZE,
     paginationResetKey,
   );
-  const componentPage = useClientPagination(
-    components,
+  const clientComponentPage = useClientPagination(
+    componentServerPaged ? [] : components,
     NOTEBOOK_COLLECTION_PAGE_SIZE,
     paginationResetKey,
   );
+  const activeProjectItems = projectServerPaged ? projects : clientProjectPage.pageItems;
+  const activeProjectPage = projectServerPaged ? currentServerPage : clientProjectPage.page;
+  const activeProjectTotal = projectServerPaged ? projectServerTotal : clientProjectPage.total;
+  const onProjectPage = projectServerPaged ? setCurrentServerPage : clientProjectPage.setPage;
+
+  const activeComponentItems = componentServerPaged ? components : clientComponentPage.pageItems;
+  const activeComponentPage = componentServerPaged ? currentServerPage : clientComponentPage.page;
+  const activeComponentTotal = componentServerPaged ? componentServerTotal : clientComponentPage.total;
+  const onComponentPage = componentServerPaged ? setCurrentServerPage : clientComponentPage.setPage;
 
   function handleRefresh() {
     clearCircuitPreviewCache();
@@ -393,9 +460,9 @@ export function NotebookCircuitsPanel({
   useEffect(() => {
     if (manualRefresh && !loading) {
       setManualRefresh(false);
-      setRefreshOutcome(error ? "刷新失败" : "已刷新");
+      setRefreshOutcome(libraryError ? "刷新失败" : "已刷新");
     }
-  }, [manualRefresh, loading, error]);
+  }, [manualRefresh, loading, libraryError]);
 
   useEffect(() => {
     if (!refreshOutcome) return;
@@ -444,7 +511,7 @@ export function NotebookCircuitsPanel({
               setImportOpen(false);
             }}
           >
-            电路工程（{projects.length}）
+            电路工程（{activeProjectTotal}）
           </button>
           <button
             type="button"
@@ -456,7 +523,7 @@ export function NotebookCircuitsPanel({
               setImportOpen(false);
             }}
           >
-            器件库（{components.length}）
+            器件库（{activeComponentTotal}）
           </button>
         </div>
 
@@ -618,7 +685,7 @@ export function NotebookCircuitsPanel({
       {loading ? (
         <p className="tool-hint">正在加载电路库…</p>
       ) : kind === "projects" ? (
-        projects.length === 0 ? (
+        activeProjectTotal === 0 ? (
           <div className="circuit-lib-empty">
             <CircuitBoard size={28} aria-hidden="true" />
             <strong>
@@ -650,9 +717,23 @@ export function NotebookCircuitsPanel({
           </div>
         ) : (
           <>
+            {activeProjectTotal > NOTEBOOK_COLLECTION_PAGE_SIZE && (
+              <Pagination
+                compact
+                page={activeProjectPage}
+                pageSize={NOTEBOOK_COLLECTION_PAGE_SIZE}
+                total={activeProjectTotal}
+                busy={loading}
+                onPage={onProjectPage}
+                label="电路工程顶部分页"
+              />
+            )}
             <div className="circuit-lib-grid">
-              {projectPage.pageItems.map((item) => {
-                const previewPath = `notebook/notebooks/${encodeURIComponent(notebookId)}/projects/${encodeURIComponent(item.id)}/preview.svg`;
+              {activeProjectItems.map((item) => {
+                const previewQuery = item.previewRevision
+                  ? `?v=${encodeURIComponent(item.previewRevision)}`
+                  : "";
+                const previewPath = `notebook/notebooks/${encodeURIComponent(notebookId)}/projects/${encodeURIComponent(item.id)}/preview.svg${previewQuery}`;
                 return (
                   <article className="circuit-lib-card" key={item.id}>
                     <div className="circuit-lib-thumb">
@@ -736,15 +817,16 @@ export function NotebookCircuitsPanel({
               })}
             </div>
             <Pagination
-              page={projectPage.page}
-              pageSize={projectPage.pageSize}
-              total={projectPage.total}
-              onPage={projectPage.setPage}
+              page={activeProjectPage}
+              pageSize={NOTEBOOK_COLLECTION_PAGE_SIZE}
+              total={activeProjectTotal}
+              busy={loading}
+              onPage={onProjectPage}
               label="电路工程分页"
             />
           </>
         )
-      ) : components.length === 0 ? (
+      ) : activeComponentTotal === 0 ? (
         <div className="circuit-lib-empty">
           <CircuitBoard size={28} aria-hidden="true" />
           <strong>
@@ -758,8 +840,19 @@ export function NotebookCircuitsPanel({
         </div>
       ) : (
         <>
+          {activeComponentTotal > NOTEBOOK_COLLECTION_PAGE_SIZE && (
+            <Pagination
+              compact
+              page={activeComponentPage}
+              pageSize={NOTEBOOK_COLLECTION_PAGE_SIZE}
+              total={activeComponentTotal}
+              busy={loading}
+              onPage={onComponentPage}
+              label="器件库顶部分页"
+            />
+          )}
           <div className="circuit-lib-grid">
-            {componentPage.pageItems.map((item) => (
+            {activeComponentItems.map((item) => (
               <article className="circuit-lib-card" key={item.id}>
               <div className="circuit-lib-card-head">
                 <h4>{item.name}</h4>
@@ -831,10 +924,11 @@ export function NotebookCircuitsPanel({
           ))}
         </div>
         <Pagination
-          page={componentPage.page}
-          pageSize={componentPage.pageSize}
-          total={componentPage.total}
-          onPage={componentPage.setPage}
+          page={activeComponentPage}
+          pageSize={NOTEBOOK_COLLECTION_PAGE_SIZE}
+          total={activeComponentTotal}
+          busy={loading}
+          onPage={onComponentPage}
           label="器件库分页"
         />
         </>
