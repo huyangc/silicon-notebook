@@ -139,7 +139,11 @@ export function NotebookCircuitsPanel({
 
   const canAdmin = Boolean(meta?.isAdmin);
   const paginationResetKey = `${notebookId}|${filter}|${kind}`;
-  const currentServerPage = serverPageState.key === paginationResetKey ? serverPageState.page : 0;
+  let currentServerPage = serverPageState.page;
+  if (serverPageState.key !== paginationResetKey) {
+    setServerPageState({ key: paginationResetKey, page: 0 });
+    currentServerPage = 0;
+  }
   function setCurrentServerPage(nextPage: number) {
     setServerPageState({ key: paginationResetKey, page: Math.max(0, nextPage) });
   }

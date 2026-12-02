@@ -80,12 +80,14 @@ export function HomeCircuitsView({
 }) {
   const [scope, setScope] = useState<CircuitsScope>("personal");
   const [personalProjects, setPersonalProjects] = useState<CircuitSummary[]>([]);
+  const [personalServerPaged, setPersonalServerPaged] = useState(false);
   const [personalServerTotal, setPersonalServerTotal] = useState<number | null>(null);
   const [personalTotalAll, setPersonalTotalAll] = useState<number | null>(null);
   const [groups, setGroups] = useState<CanvasGroupSummary[]>([]);
   const [selectedPrivateGroupId, setSelectedPrivateGroupId] = useState("");
   const [selectedPublicGroupId, setSelectedPublicGroupId] = useState("");
   const [groupProjects, setGroupProjects] = useState<CircuitSummary[]>([]);
+  const [groupServerPaged, setGroupServerPaged] = useState(false);
   const [groupServerTotal, setGroupServerTotal] = useState<number | null>(null);
   const [loadedGroupId, setLoadedGroupId] = useState("");
   const [loadingPersonal, setLoadingPersonal] = useState(true);
@@ -140,10 +142,8 @@ export function HomeCircuitsView({
     return () => window.clearTimeout(timer);
   }, [searchQuery]);
 
-  const personalServerPaged = personalServerTotal !== null;
-  const groupServerPaged = groupServerTotal !== null;
+  const activeServerPaged = shared ? groupServerPaged : personalServerPaged;
   const activeServerTotal = shared ? groupServerTotal : personalServerTotal;
-  const activeServerPaged = activeServerTotal !== null;
 
   const pageResetKey = JSON.stringify([
     scope,
@@ -152,7 +152,11 @@ export function HomeCircuitsView({
     sortMode,
     viewMode,
   ]);
-  const currentServerPage = serverPageState.key === pageResetKey ? serverPageState.page : 0;
+  let currentServerPage = serverPageState.page;
+  if (serverPageState.key !== pageResetKey) {
+    setServerPageState({ key: pageResetKey, page: 0 });
+    currentServerPage = 0;
+  }
   function setCurrentServerPage(nextPage: number) {
     setServerPageState({ key: pageResetKey, page: Math.max(0, nextPage) });
   }
@@ -208,7 +212,10 @@ export function HomeCircuitsView({
   useEffect(() => {
     const reqKey = `${personalQueryPage}|${personalQuerySearch}|${personalQuerySort}|${reloadTick}`;
     if (shared && personalFetchedReloadRef.current === reloadTick) return;
-    if (!shared && personalFetchedKeyRef.current === reqKey) return;
+    if (!shared && personalFetchedKeyRef.current === reqKey) {
+      setLoadingPersonal(false);
+      return;
+    }
     const seq = ++personalSeqRef.current;
     personalFetchedReloadRef.current = reloadTick;
     setLoadingPersonal(true);
@@ -229,6 +236,7 @@ export function HomeCircuitsView({
         const total = resolveServerTotal(res);
         const totalAll = resolveServerTotalAll(res, Boolean(personalQuerySearch));
         setPersonalProjects(items);
+        setPersonalServerPaged(total !== null);
         setPersonalServerTotal(total);
         if (totalAll !== null) setPersonalTotalAll(totalAll);
         else if (total === null) setPersonalTotalAll(items.length);
@@ -289,6 +297,7 @@ export function HomeCircuitsView({
         const items = Array.isArray(res.projects) ? res.projects : [];
         const total = resolveServerTotal(res);
         setGroupProjects(items);
+        setGroupServerPaged(total !== null);
         setGroupServerTotal(total);
         if (total !== null) {
           const clamped = clampedServerPage(groupQueryPage, total, NOTEBOOK_COLLECTION_PAGE_SIZE);
@@ -300,7 +309,6 @@ export function HomeCircuitsView({
       .catch((err) => {
         if (groupSeqRef.current !== seq) return;
         setGroupProjects([]);
-        setGroupServerTotal(null);
         setGroupError(toUserMessage(err, "加载该群组的电路工程失败。"));
       })
       .finally(() => {
@@ -349,7 +357,7 @@ export function HomeCircuitsView({
     ? (shared ? groupProjects : personalProjects)
     : clientPage.pageItems;
   const activePage = activeServerPaged ? currentServerPage : clientPage.page;
-  const activeTotal = activeServerPaged ? activeServerTotal : clientPage.total;
+  const activeTotal = activeServerPaged ? (activeServerTotal ?? 0) : clientPage.total;
   const onSelectPage = activeServerPaged ? setCurrentServerPage : clientPage.setPage;
 
   const groupStripPage = useClientPagination(scopeGroups, HOME_CIRCUIT_GROUP_PAGE_SIZE, scope);
