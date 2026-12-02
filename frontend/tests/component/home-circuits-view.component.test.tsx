@@ -26,9 +26,21 @@ function group(id: string, name: string, isPublic = false) {
 
 const alpha = project("Alpha", "2026-01-01", "a/b");
 const zeta = project("Zeta", "2026-01-02");
-const responses = new Map<string, () => Promise<unknown>>();
+const responses = new Map<string, (path: string) => Promise<unknown>>();
 function serve(path: string, data: unknown) {
   responses.set(path, async () => data);
+}
+function lookupResponse(path: string) {
+  const exact = responses.get(path);
+  if (exact) return exact;
+  // Legacy test fixtures register paths without pagination query params; match base path + status.
+  const [base, rawQuery = ""] = path.split("?");
+  if (responses.has(base)) return responses.get(base);
+  const status = new URLSearchParams(rawQuery).get("status");
+  if (status && responses.has(`${base}?status=${status}`)) {
+    return responses.get(`${base}?status=${status}`);
+  }
+  return undefined;
 }
 
 beforeEach(() => {
@@ -37,9 +49,9 @@ beforeEach(() => {
   serve("projects", { projects: [alpha, zeta] });
   serve("notebook/groups", { groups: [] });
   read.mockReset().mockImplementation(async (path) => {
-    const response = responses.get(path);
+    const response = lookupResponse(path);
     if (!response) throw new Error(`测试未配置接口 ${path}`);
-    return response();
+    return response(path);
   });
   readBlob.mockReset().mockResolvedValue(null);
 });
@@ -134,12 +146,104 @@ it("pages through 25 circuits and returns to the first page when switching views
   await screen.findByRole("heading", { name: "电路 25" });
   expect(screen.getAllByRole("article")).toHaveLength(24);
   expect(screen.queryByText("电路 1")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "下一页" }));
+  const pager = screen.getByRole("navigation", { name: "电路分页" });
+  fireEvent.click(within(pager).getByRole("button", { name: "下一页" }));
   expect(screen.getAllByRole("article")).toHaveLength(1);
   expect(screen.getByRole("heading", { name: "电路 1" })).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "列表视图" }));
   expect(screen.getByText("电路 25")).toBeVisible();
   expect(screen.queryByText("电路 1")).toBeNull();
+});
+
+it("pages, jumps, searches, and sorts server-paged 8,000+ public circuit libraries", async () => {
+  const pubGroup = { ...group("pub-1", "公共电路库", true), approvedProjectCount: 8412 };
+  serve("notebook/groups", { groups: [pubGroup] });
+  responses.set("notebook/groups/pub-1/projects?status=approved", async (fullPath) => {
+    const params = new URLSearchParams(fullPath.split("?")[1] ?? "");
+    const page = Number(params.get("page") ?? "1");
+    const q = params.get("q") ?? "";
+    const order = params.get("order") ?? "newest";
+    if (q === "opamp") {
+      return {
+        projects: [{
+          id: "op-1", name: "Two-Stage OpAmp", updatedAt: "2026-01-01",
+          authorId: "lin", authorName: "Lin", description: "", status: "approved",
+        }],
+        total: 1,
+        totalCount: 1,
+        page: 1,
+        pageSize: 24,
+      };
+    }
+    const items = Array.from({ length: 24 }, (_, idx) => {
+      const num = (page - 1) * 24 + idx + 1;
+      return {
+        id: `pub-${order}-${num}`,
+        name: order === "name" ? `A-电路 ${num}` : `公共电路 ${num}`,
+        updatedAt: "2026-01-01",
+        authorId: "lin",
+        authorName: "Lin",
+        description: "",
+        status: "approved",
+      };
+    });
+    return { projects: items, total: 8412, totalCount: 8412, page, pageSize: 24 };
+  });
+
+  mount();
+  await screen.findByRole("heading", { name: "Alpha" });
+  selectScope(/公共电路库/);
+
+  expect(await screen.findByRole("heading", { name: "公共电路 1" })).toBeVisible();
+  expect(screen.getAllByRole("article")).toHaveLength(24);
+  // Both top compact pager and bottom full pager render the full 8,412 total (351 pages).
+  const topPager = screen.getByRole("navigation", { name: "电路顶部分页" });
+  const bottomPager = screen.getByRole("navigation", { name: "电路分页" });
+  expect(within(topPager).getByText("1–24 / 8412")).toBeVisible();
+  expect(within(bottomPager).getByText("第 1 / 351 页")).toBeVisible();
+
+  // Flip to page 2 from top pager.
+  fireEvent.click(within(topPager).getByRole("button", { name: "下一页" }));
+  expect(await screen.findByRole("heading", { name: "公共电路 25" })).toBeVisible();
+  expect(read.mock.calls.some(([p]) => p.includes("page=2") && p.includes("includeStats=0"))).toBe(true);
+
+  // Jump directly to page 200.
+  const jump = within(bottomPager).getByRole("spinbutton", { name: "跳到第几页" });
+  fireEvent.change(jump, { target: { value: "200" } });
+  fireEvent.keyDown(jump, { key: "Enter" });
+  expect(await screen.findByRole("heading", { name: "公共电路 4777" })).toBeVisible();
+  expect(read.mock.calls.some(([p]) => p.includes("page=200"))).toBe(true);
+
+  // Server-side sort resets to page 1 with order=name.
+  fireEvent.click(screen.getByRole("button", { name: /最近/ }));
+  fireEvent.click(screen.getByRole("button", { name: "名称" }));
+  expect(await screen.findByRole("heading", { name: "A-电路 1" })).toBeVisible();
+  expect(read.mock.calls.some(([p]) => p.includes("order=name") && p.includes("page=1"))).toBe(true);
+
+  // Server-side search queries the full 8,412 library via q=opamp.
+  filter("opamp");
+  expect(await screen.findByRole("heading", { name: "Two-Stage OpAmp" })).toBeVisible();
+  expect(read.mock.calls.some(([p]) => p.includes("q=opamp"))).toBe(true);
+});
+
+it("preserves personal totalAll on the scope tab badge while searching server-paged personal circuits", async () => {
+  responses.set("projects", async (fullPath) => {
+    const params = new URLSearchParams(fullPath.split("?")[1] ?? "");
+    const q = params.get("q") ?? "";
+    if (q === "alpha") {
+      return { projects: [alpha], total: 1, totalAll: 50, page: 1, pageSize: 24 };
+    }
+    return { projects: [alpha, zeta], total: 50, totalAll: 50, page: 1, pageSize: 24 };
+  });
+
+  mount();
+  await screen.findByRole("heading", { name: "Alpha" });
+  expect(screen.getByRole("tab", { name: /我的云端电路.*50/ })).toBeVisible();
+
+  filter("alpha");
+  await vi.waitFor(() => expect(read.mock.calls.some(([p]) => p.includes("q=alpha"))).toBe(true));
+  expect(screen.getByRole("tab", { name: /我的云端电路.*50/ })).toBeVisible();
+  expect(screen.queryByRole("navigation", { name: "电路分页" })).toBeNull();
 });
 
 it("switches groups and public libraries, preserves deep links, and searches authors and descriptions", async () => {

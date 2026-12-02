@@ -16386,6 +16386,15 @@ button.transfer-toolbar-unsure {
   margin-bottom: 14px;
 }
 
+.home-circuits-top-pager {
+  margin-bottom: 12px;
+}
+
+.home-circuits-top-pager .pagination.compact .pagination-info {
+  flex-basis: auto;
+  margin-right: auto;
+}
+
 .home-circuits-scope-tabs,
 .home-circuits-group-strip,
 .home-circuits-group-title-row,

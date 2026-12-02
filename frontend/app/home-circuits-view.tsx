@@ -6,8 +6,15 @@ import { Pagination } from "./Pagination";
 import { cardTone, NOTEBOOK_COLLECTION_PAGE_SIZE } from "./notebook-collection-section";
 import { useClientPagination } from "./use-client-pagination";
 import { CircuitBoard, ExternalLink, Globe, Search, Users } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { requestCanvasJson } from "./api-client";
+import {
+  buildCircuitProjectsQuery,
+  CIRCUIT_LIBRARY_SEARCH_DEBOUNCE_MS,
+  clampedServerPage,
+  resolveServerTotal,
+  resolveServerTotalAll,
+} from "./circuit-library-pagination";
 import { clearCircuitPreviewCache } from "./circuit-preview-loader";
 import { CircuitPreviewThumb } from "./circuit-preview-thumb";
 import { toUserMessage } from "./errors";
@@ -22,8 +29,16 @@ interface CircuitSummary {
   name: string;
   updatedAt: string;
   revision?: number;
+  previewRevision?: string;
   authorName?: string;
   description?: string;
+}
+
+interface ProjectsResponse {
+  projects: CircuitSummary[];
+  total?: number;
+  totalCount?: number;
+  totalAll?: number;
 }
 
 interface CanvasGroupSummary {
@@ -65,10 +80,13 @@ export function HomeCircuitsView({
 }) {
   const [scope, setScope] = useState<CircuitsScope>("personal");
   const [personalProjects, setPersonalProjects] = useState<CircuitSummary[]>([]);
+  const [personalServerTotal, setPersonalServerTotal] = useState<number | null>(null);
+  const [personalTotalAll, setPersonalTotalAll] = useState<number | null>(null);
   const [groups, setGroups] = useState<CanvasGroupSummary[]>([]);
   const [selectedPrivateGroupId, setSelectedPrivateGroupId] = useState("");
   const [selectedPublicGroupId, setSelectedPublicGroupId] = useState("");
   const [groupProjects, setGroupProjects] = useState<CircuitSummary[]>([]);
+  const [groupServerTotal, setGroupServerTotal] = useState<number | null>(null);
   const [loadedGroupId, setLoadedGroupId] = useState("");
   const [loadingPersonal, setLoadingPersonal] = useState(true);
   const [loadingGroups, setLoadingGroups] = useState(true);
@@ -81,9 +99,14 @@ export function HomeCircuitsView({
   const [viewMode, setViewMode] = useState<CircuitViewMode>("grid");
   const [sortMode, setSortMode] = useState<CircuitSortMode>("recent");
   const [searchQuery, setSearchQuery] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [serverPageState, setServerPageState] = useState({ key: "", page: 0 });
   const [manualRefresh, setManualRefresh] = useState(false);
   const [outcome, setOutcome] = useState("");
-  const baseSeqRef = useRef(0);
+  const personalSeqRef = useRef(0);
+  const personalFetchedKeyRef = useRef("");
+  const personalFetchedReloadRef = useRef(-1);
+  const groupsSeqRef = useRef(0);
   const groupSeqRef = useRef(0);
 
   const privateGroups = useMemo(
@@ -95,83 +118,146 @@ export function HomeCircuitsView({
     [groups],
   );
 
+  const shared = scope !== "personal";
+  const scopeGroups = scope === "public" ? publicGroups : privateGroups;
   const activeGroupId =
     scope === "public" ? selectedPublicGroupId : selectedPrivateGroupId;
   const activeGroup = useMemo(
-    () =>
-      (scope === "public" ? publicGroups : privateGroups).find(
-        (group) => group.id === activeGroupId,
-      ) ?? null,
-    [scope, publicGroups, privateGroups, activeGroupId],
+    () => scopeGroups.find((group) => group.id === activeGroupId) ?? null,
+    [scopeGroups, activeGroupId],
   );
 
-  const loadBase = useCallback(async () => {
-    const seq = ++baseSeqRef.current;
-    setLoadingPersonal(true);
-    setLoadingGroups(true);
-    setPersonalError("");
-    setGroupsError("");
-    const [projOutcome, groupsOutcome] = await Promise.allSettled([
-      requestCanvasJson<{ projects: CircuitSummary[] }>("projects", {
-        tag: "home-circuits-personal",
-      }),
-      requestCanvasJson<{ groups: CanvasGroupSummary[] }>("notebook/groups", {
-        tag: "home-circuits-groups",
-      }),
-    ]);
-    if (baseSeqRef.current !== seq) return;
-    if (projOutcome.status === "fulfilled") {
-      setPersonalProjects(
-        Array.isArray(projOutcome.value.projects) ? projOutcome.value.projects : [],
-      );
-    } else {
-      setPersonalError(
-        toUserMessage(
-          projOutcome.reason,
-          "无法加载个人云端电路，请确认电路画布服务已启动。",
-        ),
-      );
-    }
-    setLoadingPersonal(false);
-
-    if (groupsOutcome.status === "fulfilled") {
-      const nextGroups = Array.isArray(groupsOutcome.value.groups)
-        ? groupsOutcome.value.groups
-        : [];
-      setGroups(nextGroups);
-      const nextPrivate = nextGroups.filter((group) => !group.isPublic);
-      const nextPublic = nextGroups.filter((group) => group.isPublic === true);
-      setSelectedPrivateGroupId((prev) =>
-        prev && nextPrivate.some((group) => group.id === prev)
-          ? prev
-          : (nextPrivate[0]?.id ?? ""),
-      );
-      setSelectedPublicGroupId((prev) =>
-        prev && nextPublic.some((group) => group.id === prev)
-          ? prev
-          : (nextPublic[0]?.id ?? ""),
-      );
-    } else {
-      setGroupsError(
-        toUserMessage(
-          groupsOutcome.reason,
-          "无法加载群组与公共电路库，请稍后重试。",
-        ),
-      );
-    }
-    setLoadingGroups(false);
-  }, []);
-
   useEffect(() => {
-    void loadBase();
-    const seq = baseSeqRef.current;
-    return () => { baseSeqRef.current = seq + 1; };
-  }, [loadBase, reloadTick]);
+    const trimmed = searchQuery.trim();
+    if (!trimmed) {
+      setDebouncedSearch("");
+      return;
+    }
+    const timer = window.setTimeout(
+      () => setDebouncedSearch(trimmed),
+      CIRCUIT_LIBRARY_SEARCH_DEBOUNCE_MS,
+    );
+    return () => window.clearTimeout(timer);
+  }, [searchQuery]);
 
+  const personalServerPaged = personalServerTotal !== null;
+  const groupServerPaged = groupServerTotal !== null;
+  const activeServerTotal = shared ? groupServerTotal : personalServerTotal;
+  const activeServerPaged = activeServerTotal !== null;
+
+  const pageResetKey = JSON.stringify([
+    scope,
+    shared ? activeGroupId : "",
+    activeServerPaged ? debouncedSearch : searchQuery.trim(),
+    sortMode,
+    viewMode,
+  ]);
+  const currentServerPage = serverPageState.key === pageResetKey ? serverPageState.page : 0;
+  function setCurrentServerPage(nextPage: number) {
+    setServerPageState({ key: pageResetKey, page: Math.max(0, nextPage) });
+  }
+
+  // Only vary server request parameters when the server supports pagination;
+  // legacy servers return the full list once and are filtered/sorted/paged locally.
+  const personalQueryPage = !shared && personalServerPaged ? currentServerPage : 0;
+  const personalQuerySearch = !shared && personalServerPaged ? debouncedSearch : "";
+  const personalQuerySort: CircuitSortMode = !shared && personalServerPaged ? sortMode : "recent";
+
+  const groupQueryPage = shared && groupServerPaged ? currentServerPage : 0;
+  const groupQuerySearch = shared && groupServerPaged ? debouncedSearch : "";
+  const groupQuerySort: CircuitSortMode = shared && groupServerPaged ? sortMode : "recent";
+
+  // Load groups list on mount and manual refresh.
+  useEffect(() => {
+    const seq = ++groupsSeqRef.current;
+    setLoadingGroups(true);
+    setGroupsError("");
+    requestCanvasJson<{ groups: CanvasGroupSummary[] }>("notebook/groups", {
+      tag: "home-circuits-groups",
+    })
+      .then((res) => {
+        if (groupsSeqRef.current !== seq) return;
+        const nextGroups = Array.isArray(res.groups) ? res.groups : [];
+        setGroups(nextGroups);
+        const nextPrivate = nextGroups.filter((group) => !group.isPublic);
+        const nextPublic = nextGroups.filter((group) => group.isPublic === true);
+        setSelectedPrivateGroupId((prev) =>
+          prev && nextPrivate.some((group) => group.id === prev)
+            ? prev
+            : (nextPrivate[0]?.id ?? ""),
+        );
+        setSelectedPublicGroupId((prev) =>
+          prev && nextPublic.some((group) => group.id === prev)
+            ? prev
+            : (nextPublic[0]?.id ?? ""),
+        );
+      })
+      .catch((err) => {
+        if (groupsSeqRef.current !== seq) return;
+        setGroupsError(
+          toUserMessage(err, "无法加载群组与公共电路库，请稍后重试。"),
+        );
+      })
+      .finally(() => {
+        if (groupsSeqRef.current === seq) setLoadingGroups(false);
+      });
+    return () => { groupsSeqRef.current = seq + 1; };
+  }, [reloadTick]);
+
+  // Load personal cloud circuits (initial mount, manual refresh, and server-side page/search/sort).
+  useEffect(() => {
+    const reqKey = `${personalQueryPage}|${personalQuerySearch}|${personalQuerySort}|${reloadTick}`;
+    if (shared && personalFetchedReloadRef.current === reloadTick) return;
+    if (!shared && personalFetchedKeyRef.current === reqKey) return;
+    const seq = ++personalSeqRef.current;
+    personalFetchedReloadRef.current = reloadTick;
+    setLoadingPersonal(true);
+    setPersonalError("");
+    const qs = buildCircuitProjectsQuery({
+      page: personalQueryPage,
+      pageSize: NOTEBOOK_COLLECTION_PAGE_SIZE,
+      search: personalQuerySearch,
+      sortMode: personalQuerySort,
+    });
+    requestCanvasJson<ProjectsResponse>(`projects?${qs}`, {
+      tag: "home-circuits-personal",
+    })
+      .then((res) => {
+        if (personalSeqRef.current !== seq) return;
+        personalFetchedKeyRef.current = reqKey;
+        const items = Array.isArray(res.projects) ? res.projects : [];
+        const total = resolveServerTotal(res);
+        const totalAll = resolveServerTotalAll(res, Boolean(personalQuerySearch));
+        setPersonalProjects(items);
+        setPersonalServerTotal(total);
+        if (totalAll !== null) setPersonalTotalAll(totalAll);
+        else if (total === null) setPersonalTotalAll(items.length);
+        if (total !== null) {
+          const clamped = clampedServerPage(personalQueryPage, total, NOTEBOOK_COLLECTION_PAGE_SIZE);
+          if (clamped !== personalQueryPage) {
+            setServerPageState((prev) => (prev.page === personalQueryPage ? { ...prev, page: clamped } : prev));
+          }
+        }
+      })
+      .catch((err) => {
+        if (personalSeqRef.current !== seq) return;
+        personalFetchedKeyRef.current = reqKey;
+        setPersonalError(
+          toUserMessage(err, "无法加载个人云端电路，请确认电路画布服务已启动。"),
+        );
+      })
+      .finally(() => {
+        if (personalSeqRef.current === seq) setLoadingPersonal(false);
+      });
+    return () => { personalSeqRef.current = seq + 1; };
+  }, [shared, personalQueryPage, personalQuerySearch, personalQuerySort, reloadTick]);
+
+  // Load selected group or public library circuits.
   useEffect(() => {
     if (scope === "personal") {
       setLoadedGroupId("");
       setGroupProjects([]);
+      setGroupServerTotal(null);
       setGroupError("");
       setLoadingGroupItems(false);
       return;
@@ -179,6 +265,7 @@ export function HomeCircuitsView({
     if (!activeGroupId) {
       setLoadedGroupId("");
       setGroupProjects([]);
+      setGroupServerTotal(null);
       setGroupError("");
       setLoadingGroupItems(false);
       return;
@@ -186,17 +273,34 @@ export function HomeCircuitsView({
     const seq = ++groupSeqRef.current;
     setLoadingGroupItems(true);
     setGroupError("");
-    requestCanvasJson<{ projects: CircuitSummary[] }>(
-      `notebook/groups/${encodeURIComponent(activeGroupId)}/projects?status=approved`,
+    const qs = buildCircuitProjectsQuery({
+      status: "approved",
+      page: groupQueryPage,
+      pageSize: NOTEBOOK_COLLECTION_PAGE_SIZE,
+      search: groupQuerySearch,
+      sortMode: groupQuerySort,
+    });
+    requestCanvasJson<ProjectsResponse>(
+      `notebook/groups/${encodeURIComponent(activeGroupId)}/projects?${qs}`,
       { tag: "home-circuits-group-projects" },
     )
       .then((res) => {
         if (groupSeqRef.current !== seq) return;
-        setGroupProjects(Array.isArray(res.projects) ? res.projects : []);
+        const items = Array.isArray(res.projects) ? res.projects : [];
+        const total = resolveServerTotal(res);
+        setGroupProjects(items);
+        setGroupServerTotal(total);
+        if (total !== null) {
+          const clamped = clampedServerPage(groupQueryPage, total, NOTEBOOK_COLLECTION_PAGE_SIZE);
+          if (clamped !== groupQueryPage) {
+            setServerPageState((prev) => (prev.page === groupQueryPage ? { ...prev, page: clamped } : prev));
+          }
+        }
       })
       .catch((err) => {
         if (groupSeqRef.current !== seq) return;
         setGroupProjects([]);
+        setGroupServerTotal(null);
         setGroupError(toUserMessage(err, "加载该群组的电路工程失败。"));
       })
       .finally(() => {
@@ -206,16 +310,17 @@ export function HomeCircuitsView({
         }
       });
     return () => { groupSeqRef.current = seq + 1; };
-  }, [scope, activeGroupId, reloadTick]);
+  }, [scope, activeGroupId, groupQueryPage, groupQuerySearch, groupQuerySort, reloadTick]);
 
-  const shared = scope !== "personal";
-  const scopeGroups = scope === "public" ? publicGroups : privateGroups;
   const awaitingGroup = shared && !!activeGroup && loadedGroupId !== activeGroupId;
   const loading = loadingPersonal || loadingGroups || loadingGroupItems || awaitingGroup;
   const error = shared ? groupsError || (!awaitingGroup && groupError) : personalError;
   const scopeLoading = shared ? loadingGroups || loadingGroupItems || awaitingGroup : loadingPersonal;
   const query = searchQuery.trim().toLocaleLowerCase();
-  const projects = useMemo(() => {
+
+  // Client-side fallback filter/sort/slice for legacy unpaginated auto-canvas deployments.
+  const clientProjects = useMemo(() => {
+    if (activeServerPaged) return [];
     const source = shared ? groupProjects : personalProjects;
     const filtered = source.filter((project) => {
       const fields = shared
@@ -232,7 +337,21 @@ export function HomeCircuitsView({
       .map((project) => ({ project, updated: timestamp(project.updatedAt) }))
       .sort((a, b) => b.updated - a.updated)
       .map((entry) => entry.project);
-  }, [shared, groupProjects, personalProjects, query, sortMode]);
+  }, [activeServerPaged, shared, groupProjects, personalProjects, query, sortMode]);
+
+  const clientPage = useClientPagination(
+    clientProjects,
+    NOTEBOOK_COLLECTION_PAGE_SIZE,
+    pageResetKey,
+  );
+
+  const visibleItems = activeServerPaged
+    ? (shared ? groupProjects : personalProjects)
+    : clientPage.pageItems;
+  const activePage = activeServerPaged ? currentServerPage : clientPage.page;
+  const activeTotal = activeServerPaged ? activeServerTotal : clientPage.total;
+  const onSelectPage = activeServerPaged ? setCurrentServerPage : clientPage.setPage;
+
   const groupStripPage = useClientPagination(scopeGroups, HOME_CIRCUIT_GROUP_PAGE_SIZE, scope);
   const { setPage: setGroupStripPage } = groupStripPage;
   const activeGroupIndex = shared && activeGroupId
@@ -244,9 +363,9 @@ export function HomeCircuitsView({
   useEffect(() => {
     if (activeGroupPage >= 0) setGroupStripPage(activeGroupPage);
   }, [scope, activeGroupPage, setGroupStripPage]);
-  const page = useClientPagination(projects, NOTEBOOK_COLLECTION_PAGE_SIZE,
-    JSON.stringify([scope, shared && activeGroupId, searchQuery, sortMode, viewMode]));
+
   const groupHref = `/canvas/?group=${encodeURIComponent(activeGroupId)}`;
+  const personalBadgeCount = personalTotalAll ?? personalProjects.length;
 
   function refresh() {
     clearCircuitPreviewCache();
@@ -278,7 +397,7 @@ export function HomeCircuitsView({
   const publicBadge = scope === "public" && <span className="group-chip">公共</span>;
   const cards = viewMode === "grid";
   const Title = shared ? "h3" : "h2";
-  const rows = page.pageItems.map((project, index) => {
+  const rows = visibleItems.map((project, index) => {
     const id = encodeURIComponent(project.id);
     const href = shared ? `${groupHref}&groupProject=${id}` : `/canvas/?project=${id}`;
     const name = project.name || "未命名电路";
@@ -296,11 +415,14 @@ export function HomeCircuitsView({
         <div role="cell" className="home-circuit-list-cell">{open}</div>
       </div>
     );
+    const previewQuery = project.previewRevision
+      ? `?v=${encodeURIComponent(project.previewRevision)}`
+      : "";
     const previewPath = shared
-      ? `notebook/groups/${encodeURIComponent(activeGroupId)}/projects/${id}/preview.svg`
-      : `projects/${id}/preview.svg?v=${project.revision}`;
+      ? `notebook/groups/${encodeURIComponent(activeGroupId)}/projects/${id}/preview.svg${previewQuery}`
+      : `projects/${id}/preview.svg?v=${project.revision ?? 0}`;
     return (
-      <article key={project.id} className={`notebook-card home-circuit-card ${cardTone(page.page * page.pageSize + index)}`}>
+      <article key={project.id} className={`notebook-card home-circuit-card ${cardTone(activePage * NOTEBOOK_COLLECTION_PAGE_SIZE + index)}`}>
         <a className="home-circuit-card-main" href={href}>
           <div className="home-circuit-thumb">
             <CircuitPreviewThumb
@@ -323,11 +445,16 @@ export function HomeCircuitsView({
     );
   });
 
+  const showTopPager = activeTotal > NOTEBOOK_COLLECTION_PAGE_SIZE;
+  const keepPagerDuringServerTurn = activeServerPaged && !awaitingGroup && !loadingGroups && showTopPager;
+
   function renderResults() {
     if (error) return <div role="alert" className="home-circuits-error">
       {error} <button type="button" className="sort-button" disabled={loading} onClick={refresh}>重试</button>
     </div>;
-    if (scopeLoading) return <div className="empty-state" role="status">正在加载电路库…</div>;
+    if (scopeLoading && !keepPagerDuringServerTurn) {
+      return <div className="empty-state" role="status">正在加载电路库…</div>;
+    }
     if (shared && !activeGroup) return (
       <div className="empty-state">
         <strong>{scope === "public" ? "暂未配置公共电路库" : "还没有加入任何群组"}</strong>
@@ -335,7 +462,7 @@ export function HomeCircuitsView({
           {scope === "public" && isSystemAdmin ? "创建全员可见的公共群组。" : "查看可访问的群组。"}</p>
       </div>
     );
-    if (!page.total) {
+    if (!scopeLoading && !activeTotal) {
       if (query) return <div className="empty-state"><strong>没有找到匹配的电路</strong>
         <p>试试其他关键词，或<button type="button" className="link-button inline-action" onClick={() => setSearchQuery("")}>清空搜索</button>。</p>
       </div>;
@@ -347,8 +474,23 @@ export function HomeCircuitsView({
       </div>;
     }
     return <>
-      {cards ? <div className="notebook-grid">
-        {!shared && !query && <a className="notebook-card create-card home-circuit-create-card" href="/canvas">
+      {showTopPager && (
+        <div className="home-circuits-top-pager">
+          <Pagination
+            compact
+            page={activePage}
+            pageSize={NOTEBOOK_COLLECTION_PAGE_SIZE}
+            total={activeTotal}
+            busy={scopeLoading}
+            onPage={onSelectPage}
+            label="电路顶部分页"
+          />
+        </div>
+      )}
+      {scopeLoading ? (
+        <div className="empty-state" role="status">正在加载第 {activePage + 1} 页…</div>
+      ) : cards ? <div className="notebook-grid">
+        {!shared && !query && activePage === 0 && <a className="notebook-card create-card home-circuit-create-card" href="/canvas">
           <div className="create-circle">＋</div><h2>新建电路</h2>
         </a>}
         {rows}
@@ -361,7 +503,14 @@ export function HomeCircuitsView({
         </div>
         <div role="rowgroup">{rows}</div>
       </div>}
-      <Pagination page={page.page} pageSize={page.pageSize} total={page.total} onPage={page.setPage} label="电路分页" />
+      <Pagination
+        page={activePage}
+        pageSize={NOTEBOOK_COLLECTION_PAGE_SIZE}
+        total={activeTotal}
+        busy={scopeLoading}
+        onPage={onSelectPage}
+        label="电路分页"
+      />
     </>;
   }
 
@@ -374,7 +523,7 @@ export function HomeCircuitsView({
       <div className="collection-title collection-title-with-search">
         <div className="collection-title-heading">
           <h1>我的电路库</h1>
-          <p>{query && !error && !scopeLoading ? `找到 ${page.total} 个匹配的电路` : "浏览你的云端电路、群组共享电路和公共电路库。"}</p>
+          <p>{query && !error && !scopeLoading ? `找到 ${activeTotal} 个匹配的电路` : "浏览你的云端电路、群组共享电路和公共电路库。"}</p>
         </div>
         <label className="collection-search">
           <Search size={16} aria-hidden="true" className="collection-search-icon" />
@@ -390,7 +539,7 @@ export function HomeCircuitsView({
       <div className="home-circuits-scope-bar">
         <div className="home-circuits-scope-tabs" role="tablist" aria-label="电路库范围">
           {([
-            ["personal", "我的云端电路", personalProjects.length, CircuitBoard],
+            ["personal", "我的云端电路", personalBadgeCount, CircuitBoard],
             ["groups", "群组电路库", privateGroups.length, Users],
             ["public", "公共电路库", publicGroups.length, Globe],
           ] as const).map(([value, label, count, Icon]) => (

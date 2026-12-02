@@ -45,10 +45,22 @@ function makeComponents(count: number, notebookId = "nb-1") {
   }));
 }
 
-const jsonResponses = new Map<string, () => Promise<unknown>>();
+const jsonResponses = new Map<string, (path: string) => Promise<unknown>>();
 
 function serveJson(path: string, payload: unknown) {
   jsonResponses.set(path, async () => payload);
+}
+
+function lookupJson(path: string) {
+  const exact = jsonResponses.get(path);
+  if (exact) return exact;
+  const [base, rawQuery = ""] = path.split("?");
+  if (jsonResponses.has(base)) return jsonResponses.get(base);
+  const status = new URLSearchParams(rawQuery).get("status");
+  if (status && jsonResponses.has(`${base}?status=${status}`)) {
+    return jsonResponses.get(`${base}?status=${status}`);
+  }
+  return undefined;
 }
 
 const origCreateObjectURL = URL.createObjectURL;
@@ -58,9 +70,9 @@ beforeEach(() => {
   clearCircuitPreviewCache();
   jsonResponses.clear();
   readJson.mockReset().mockImplementation(async (path) => {
-    const handler = jsonResponses.get(path);
+    const handler = lookupJson(path);
     if (!handler) throw new Error(`未配置测试接口 ${path}`);
-    return handler();
+    return handler(path);
   });
   readBlob.mockReset().mockImplementation(async () => new Blob(["<svg/>"], { type: "image/svg+xml" }));
   URL.createObjectURL = vi.fn(() => "blob:preview");
@@ -222,4 +234,68 @@ it("disables refresh while loading, clears preview cache, and shows local refres
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("pages projects and components from server-side pagination responses with true tab totals", async () => {
+  const meta = { id: "nb-1", name: "大规模库", access: "owner", isAdmin: true };
+  jsonResponses.set("notebook/notebooks/nb-1/projects?status=approved", async (fullPath) => {
+    const params = new URLSearchParams(fullPath.split("?")[1] ?? "");
+    const page = Number(params.get("page") ?? "1");
+    const items = Array.from({ length: 24 }, (_, idx) => {
+      const n = (page - 1) * 24 + idx + 1;
+      return {
+        id: `srv-p-${n}`,
+        notebookId: "nb-1",
+        authorId: "u-1",
+        authorName: "Lin",
+        name: `服务端工程 ${n}`,
+        description: "",
+        status: "approved" as const,
+        reviewerName: null,
+        reviewNote: "",
+        updatedAt: "2026-01-01T00:00:00Z",
+      };
+    });
+    return { notebook: meta, projects: items, total: 500, totalCount: 500, pendingCount: 0 };
+  });
+  jsonResponses.set("notebook/notebooks/nb-1/components?status=approved", async (fullPath) => {
+    const params = new URLSearchParams(fullPath.split("?")[1] ?? "");
+    const offset = Number(params.get("offset") ?? "0");
+    const items = Array.from({ length: 24 }, (_, idx) => {
+      const n = offset + idx + 1;
+      return {
+        id: `srv-c-${n}`,
+        notebookId: "nb-1",
+        authorId: "u-1",
+        authorName: "Lin",
+        name: `服务端器件 ${n}`,
+        description: "",
+        status: "approved" as const,
+        capability: "with-circuit",
+        pinCount: 4,
+        reviewerName: null,
+        reviewNote: "",
+        updatedAt: "2026-01-01T00:00:00Z",
+      };
+    });
+    return { notebook: meta, components: items, totalCount: 120, pendingCount: 0 };
+  });
+
+  render(<NotebookCircuitsPanel notebookId="nb-1" notebookName="大规模库" />);
+  expect(await screen.findByRole("heading", { name: "服务端工程 1" })).toBeVisible();
+
+  // Tab counts show true server totals (500 and 120), not the 24-row page length.
+  expect(screen.getByRole("tab", { name: "电路工程（500）" })).toBeVisible();
+  expect(screen.getByRole("tab", { name: "器件库（120）" })).toBeVisible();
+  expect(within(screen.getByRole("navigation", { name: "电路工程顶部分页" })).getByText("1–24 / 500")).toBeVisible();
+
+  fireEvent.click(within(screen.getByRole("navigation", { name: "电路工程分页" })).getByRole("button", { name: "下一页" }));
+  expect(await screen.findByRole("heading", { name: "服务端工程 25" })).toBeVisible();
+  expect(readJson.mock.calls.some(([p]) => p.includes("/projects?") && p.includes("page=2") && p.includes("includeStats=0"))).toBe(true);
+
+  fireEvent.click(screen.getByRole("tab", { name: "器件库（120）" }));
+  expect(await screen.findByRole("heading", { name: "服务端器件 1" })).toBeVisible();
+  fireEvent.click(within(screen.getByRole("navigation", { name: "器件库分页" })).getByRole("button", { name: "下一页" }));
+  expect(await screen.findByRole("heading", { name: "服务端器件 25" })).toBeVisible();
+  expect(readJson.mock.calls.some(([p]) => p.includes("/components?") && p.includes("limit=24") && p.includes("offset=24"))).toBe(true);
 });
