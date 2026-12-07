@@ -12,7 +12,8 @@ characters written, stray closing punctuation or a repeat of the object after
 a complete object is dropped, a restarted reply (``{"{"answer": ...}``,
 ``{"answer{"answer": ...}``) is read as the complete object the model
 restarted, and an unescaped quote inside a value string that text follows
-(``"所谓"恒流"模式"``) is read as a character of the text.
+(``"所谓"恒流"模式"``) is read as a character of the text. A single missing
+object closer may be restored when the schema and finish reason corroborate it.
 """
 from __future__ import annotations
 
@@ -51,6 +52,7 @@ class ModelJsonObject:
     #: JSON structure, was read as a character of the text and escaped (see
     #: ``_closes_value_string``).
     inner_quotes: bool = False
+    missing_close_brace: bool = False
 
 
 class ModelJsonRepairError(ValueError):
@@ -825,12 +827,9 @@ def _closes_value_string(
     ``False`` when text follows (``所谓"恒流"模式``: the quote is a character
     of the answer), ``None`` when what follows is itself ambiguous -- a
     ``:`` or another quote (single quotes included: ``["a" 'b' "c"]``)
-    means a key or a missing comma may be starting,
-    and so does the start of any JSON value -- a literal, a number, ``[]``,
-    ``{"`` (``["first" null "second"]`` lost its commas; read as text, three
-    values become one string). Either reading of such a quote could swallow
-    or invent a value. Inside an array every quote that does not close the
-    string is ambiguous: ``["first"second"third"]`` or ``["a" b "c"]`` may
+    means a key or a missing comma may be starting. Inside an array every
+    quote that does not close the string is ambiguous: ``["first"second"third"]``
+    or ``["a" b "c"]`` may
     be items that lost their commas around a bare one, whatever the
     spacing. Only in an object value, where unkeyed items are not JSON at
     all, does ``"the "foo" mode"`` have one reading.
@@ -843,33 +842,9 @@ def _closes_value_string(
         return True
     if in_array:
         return None
-    if following in ':"\'' or _starts_json_value(text, index):
+    if following in ':"\'':
         return None
     return False
-
-
-def _starts_json_value(text: str, index: int) -> bool:
-    """Whether a JSON value -- not just text -- may start at ``index``.
-
-    A whole literal or number, or a container whose first character is how
-    JSON would go on (``[]``, ``["``, ``[1``, ``{}``, ``{"``). A citation
-    ``[k1]`` or LaTeX ``{x}`` after a quote is text: no JSON value starts
-    with ``k`` or ``x``.
-    """
-    char = text[index:index + 1]
-    if char in {"[", "{"}:
-        index += 1
-        while index < len(text) and text[index] in " \t\r\n":
-            index += 1
-        following = text[index:index + 1]
-        if not following or following in '"]}' or (char == "[" and following in "[{"):
-            return True
-        return char == "[" and _starts_json_value(text, index)
-    token = _RAW_BARE_TOKEN_RE.match(text, index)
-    return token is not None and (
-        token.group() in {"true", "false", "null"}
-        or bool(_JSON_NUMBER_RE.fullmatch(token.group()))
-    )
 
 
 def _read_literally(text: str, *, inner_quotes: bool) -> _Reading | None:
@@ -1172,8 +1147,118 @@ def _restarted_object(
     return None
 
 
+_TRUNCATION_FINISH_REASONS = {"length", "max_tokens"}
+
+
+def _root_suffix_comma(
+    properties: list[tuple[int | None, str]], nested: dict[str, Any],
+    example: dict[str, Any], root_keys: set[str],
+) -> int | None:
+    """Only the first root-only property can start a schema-backed suffix."""
+    split = None
+    kept_nested_key = False
+    for comma, key in properties:
+        if key in example and key not in nested:
+            if not kept_nested_key or comma is None or key in root_keys:
+                return None
+            if split is None:
+                split = comma
+        elif split is not None:
+            return None
+        elif key in nested:
+            kept_nested_key = True
+    return split
+
+
+def _missing_close_brace_object(
+    reading: _Reading, example: dict[str, Any], finish_reason: str,
+) -> tuple[_Reading, str, bool] | None:
+    """Find a single insertion point, then validate the entire candidate once."""
+    text = reading.text  # Already stripped and starts with '{'.
+    root_keys: set[str] = set()
+    # Each object frame holds its decoded keys; None denotes an array.
+    # Repeated keys would lose a value when the candidate is decoded.
+    stack: list[set[str] | None] = [root_keys]
+    root_key = ""
+    nested_keys: list[tuple[int | None, str]] = []
+    nested_schema = None
+    nested_end = 0
+    expect_key = True
+    comma = None
+    index = 1
+    while index < len(text):
+        char = text[index]
+        if char == '"':
+            try:
+                token, index = _DECODER.raw_decode(text, index)
+            except ValueError:
+                return None
+            if expect_key:
+                keys = stack[-1]
+                if keys is None or token in keys:
+                    return None
+                keys.add(token)
+                if len(stack) == 1:
+                    root_key = token
+                elif len(stack) == 2 and nested_schema:
+                    nested_keys.append((comma, token))
+            expect_key = False
+            continue
+        if char in "{[":
+            if len(stack) == 1:
+                nested_schema = example.get(root_key) if char == "{" else None
+                if not isinstance(nested_schema, dict):
+                    nested_schema = None
+                nested_keys.clear()
+                comma = None
+            stack.append(set() if char == "{" else None)
+            expect_key = char == "{"
+        elif char in "}]":
+            is_object = stack.pop() is not None
+            if is_object != (char == "}") or not stack:
+                return None
+            if len(stack) == 1 and char == "}":
+                nested_end = index + 1
+            expect_key = False
+        elif char == ",":
+            expect_key = stack[-1] is not None
+            if len(stack) == 1:
+                nested_end = 0
+            elif len(stack) == 2:
+                comma = index
+        index += 1
+
+    if len(stack) != 1:  # The root object must be the only open container.
+        return None
+
+    insert_at = len(text)
+    if nested_end and (
+        nested_end == len(text) or _TRAILING_NOISE_RE.fullmatch(text, nested_end)
+    ):
+        if nested_schema is None:
+            return None
+        split = _root_suffix_comma(nested_keys, nested_schema, example, root_keys)
+        if split is not None:
+            insert_at = split
+        elif nested_end != len(text):
+            return None
+    elif text.endswith("}") or finish_reason != "stop":
+        return None
+
+    candidate = text[:insert_at] + "}" + text[insert_at:]
+    try:
+        value, end = _DECODER.raw_decode(candidate)
+    except ValueError:
+        return None
+    if not isinstance(value, dict) or not set(value).intersection(example):
+        return None
+    if end != len(candidate) and not _TRAILING_NOISE_RE.fullmatch(candidate, end):
+        return None
+    return reading, candidate[:end], end != len(candidate)
+
+
 def _single_reading_object(
-    content: str, schema_hint: str,
+    content: str, schema_hint: str, finish_reason: str,
 ) -> ModelJsonObject | None:
     """The reply as the one object it can be read as, or ``None``.
 
@@ -1181,13 +1266,14 @@ def _single_reading_object(
     with stray backslashes and raw control characters read literally (and
     stray closers or a repeat after it dropped); a restarted reply; then
     unescaped quotes inside value strings read as characters of the text.
-    The inner-quote reading comes last because it is the only one that moves
-    a string boundary the model wrote.
+    Only after those readings fail can a single schema-backed brace be added.
     """
     text = content.strip()
     if not text.startswith("{"):
         return None
-    found = _leading_object(_readings(text, inner_quotes=False))
+    literal = _readings(text, inner_quotes=False)
+    found = _leading_object(literal)
+    missing_close_brace = False
     duplicated = False
     if found is None:
         example = _schema_example(schema_hint)
@@ -1195,15 +1281,24 @@ def _single_reading_object(
             found = _restarted_object(text, example)
             duplicated = found is not None
     if found is None:
-        found = _leading_object([
+        inner = [
             reading for reading in _readings(text, inner_quotes=True)
             if reading.inner_quotes
-        ])
+        ]
+        found = _leading_object(inner)
+    finish_reason = finish_reason.strip().lower()
+    if found is None and example and finish_reason not in _TRUNCATION_FINISH_REASONS:
+        for reading in (*literal, *inner):
+            found = _missing_close_brace_object(reading, example, finish_reason)
+            if found is not None:
+                missing_close_brace = True
+                break
     if found is None:
         return None
     reading, obj, trailing = found
     return ModelJsonObject(
         content=obj,
+        missing_close_brace=missing_close_brace,
         trailing_data=trailing,
         stray_backslashes=reading.stray_backslashes,
         duplicated_open=duplicated,
@@ -1217,6 +1312,7 @@ def parse_model_json_object(
     schema_hint: str,
     *,
     allow_repair: bool,
+    finish_reason: str = "",
 ) -> ModelJsonObject:
     """Return a canonical object response, repairing only bounded syntax faults."""
     if not isinstance(content, str) or not content.strip():
@@ -1227,7 +1323,7 @@ def parse_model_json_object(
         # Not repairs: what the model wrote is delivered with its one reading
         # (see ``_single_reading_object``), so this applies to every workload
         # regardless of repair mode.
-        absorbed = _single_reading_object(content, schema_hint)
+        absorbed = _single_reading_object(content, schema_hint, finish_reason)
         if absorbed is not None:
             return absorbed
         if not allow_repair or strict_error.reason == "non_object":
