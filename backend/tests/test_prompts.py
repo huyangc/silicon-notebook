@@ -440,19 +440,20 @@ def test_chunks_keywords_is_absent_and_languages_inert_with_either_gate_closed(
 
 @pytest.mark.parametrize("gates", _CHUNKS_KEYWORDS_OTHER_GATES)
 def test_keyword_gate_closed_is_the_pre_parameter_search_chunks_shape(gates):
-    """子闸关、search_chunks 开:schema 尾组只有共用的 `query`,动作说明以
+    """子闸关、search_chunks 开:schema 的搜索字段只有共用的 `query`,动作说明以
     「works even with no graph at all.」收尾,范围词规则只列到 query。"""
     from app.services.prompts import reflect_prompt, reflect_schema_hint
 
     kwargs = dict(gates, search_chunks=True)
     schema = reflect_schema_hint(**_schema_only(kwargs))
-    assert schema.endswith('"query":"","reason":""}')
+    assert list(json.loads(schema))[-3:] == ["query", "reason", "analysis"]
     prompt = reflect_prompt("q", "c", **kwargs)
     assert "works even with no graph at all.\n" in prompt
     assert "you fill: new_sub_query.query and query.\n" in prompt
     opened = reflect_schema_hint(keyword_search=True, **_schema_only(kwargs))
     assert opened == schema.replace(
-        '"query":"","reason":""}', '"query":"","keywords":"","reason":""}', 1)
+        '"query":"","reason":"","analysis":',
+        '"query":"","keywords":"","reason":"","analysis":', 1)
 
 
 @pytest.mark.parametrize("gates", _CHUNKS_KEYWORDS_OTHER_GATES)

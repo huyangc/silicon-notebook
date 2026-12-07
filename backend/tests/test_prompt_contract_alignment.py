@@ -48,6 +48,20 @@ def test_reflect_outline_hint_spells_optional_parent_as_null():
     assert "a parent (null for a top-level section" in prose
 
 
+def test_reflect_hint_places_analysis_after_the_search_arguments_and_reason():
+    hint = prompts.reflect_schema_hint(search_chunks=True, keyword_search=True)
+    assert list(json.loads(hint))[-4:] == ["query", "keywords", "reason", "analysis"]
+
+
+def test_reflect_prompt_requests_concise_analysis_and_reuses_unchanged_snapshots():
+    prompt = prompts.reflect_prompt("Q", "C")
+    assert "each conclusion to one concise sentence" in prompt
+    assert "essential qualifiers, scope conditions and counterevidence" in prompt
+    assert "800" not in prompt and "200" not in prompt
+    assert "On intermediate retrieval turns, write null for analysis if no finding or unresolved item changed." in prompt
+    assert "On the final answer/sufficient turn, submit the complete snapshot if anything changed or no snapshot exists yet." in prompt
+
+
 def test_expand_prompt_closes_with_the_advertised_schema_hint():
     for want_types in (False, True):
         prompt = prompts.expand_query_prompt("Q", want_types=want_types)

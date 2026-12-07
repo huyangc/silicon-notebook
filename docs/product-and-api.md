@@ -4792,8 +4792,15 @@ aspects of the question, current conclusions and their conditions, a status
 (`supported`, `refuted`, or `uncertain`), and stable evidence identities; unresolved
 questions travel separately. The existing reflect call emits the snapshot, so
 this adds no model call. The last valid snapshot is fed into later reflection
-turns, and the terminal turn's update is accepted before stopping. An omitted
-update retains the last valid snapshot; a valid empty snapshot clears it.
+turns. On intermediate retrieval turns, the model writes `"analysis": null`
+when findings and unresolved items are unchanged. New or revised findings or gaps
+call for a complete updated snapshot. On the final `answer`/`sufficient` turn,
+the model submits a complete snapshot if anything changed or no snapshot exists
+yet, and the host accepts a valid update before stopping. Both `null` and an
+omitted update retain the last valid snapshot. A valid empty snapshot clears it.
+Reflect asks for one concise sentence per conclusion, preserving essential
+qualifiers, scope conditions, and counterevidence. The schema hint places
+`analysis` last, after `query`, `keywords` when offered, and `reason`.
 `reason` remains the trace summary and is not analysis evidence.
 
 The snapshot is bounded at the model-output boundary: at most **12 findings**,

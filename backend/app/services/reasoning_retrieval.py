@@ -8681,7 +8681,10 @@ class ReasoningRetriever:
             state.collected, state.elements, state.chunks, state.chains, state.outline_active,
             state.ever_shown_outline_keys, state.limits, state.outline)
         if state.analysis.findings or state.analysis.unresolved or state.analysis.issues:
-            summary += "\n\nPrevious analysis snapshot (revise the complete snapshot as needed):\n"
+            summary += (
+                "\n\nPrevious analysis snapshot (write null for analysis if unchanged. "
+                "Otherwise submit the updated complete snapshot):\n"
+            )
             summary += json.dumps(asdict(state.analysis), ensure_ascii=False)
         if state.no_progress:
             # 首轮空手与「查了好几轮都没新增」是两件不同的事,提示也必须不同

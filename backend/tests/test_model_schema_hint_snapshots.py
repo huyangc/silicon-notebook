@@ -149,21 +149,21 @@ _BUILT_HINTS: tuple[tuple[str, str, str | None, tuple[str, ...]], ...] = (
     ("notebook_question_suggestions._SCHEMA", _QUESTION_SUGGESTION_HINT,
      "model_response_6e0e9726ac796601", ("questions",)),
     ("prompts.REFLECT_SCHEMA_HINT", prompts.REFLECT_SCHEMA_HINT,
-     "model_response_d9a1d2ffbb7228c8", ("next_action", "reason", "sufficient")),
+     "model_response_2ae5441e11210d65", ("next_action", "reason", "sufficient")),
     ("reflect_schema_hint(pre-ranking gates open)", prompts.reflect_schema_hint(
         ENUMERABLE_ELEMENT_KINDS, ENUMERABLE_KG_OBJECT_TYPES, outline=True,
         consult_memory=True, search_chunks=True, read_document=True,
         keyword_search=True, section_nav=True, find_sources=True,
         paper_cards=True, extract=True, rank_concepts=False,
-    ), "model_response_f44c47346f8a20cb", ("next_action", "reason", "sufficient")),
+    ), "model_response_c22c11cf44fd9610", ("next_action", "reason", "sufficient")),
     ("reflect_schema_hint(every gate open)", prompts.reflect_schema_hint(
         ENUMERABLE_ELEMENT_KINDS, ENUMERABLE_KG_OBJECT_TYPES, outline=True,
         consult_memory=True, search_chunks=True, read_document=True,
         keyword_search=True, section_nav=True, find_sources=True,
         paper_cards=True, extract=True, rank_concepts=True,
-    ), "model_response_7ebd2c86fb03ff1d", ("next_action", "reason", "sufficient")),
+    ), "model_response_cc8dbaea6dc0eee0", ("next_action", "reason", "sufficient")),
     ("reflect_schema_hint(kg_actions=False)", prompts.reflect_schema_hint(kg_actions=False),
-     "model_response_dee37f2018f1636a", ("next_action", "reason", "sufficient")),
+     "model_response_572e92767d98bf6d", ("next_action", "reason", "sufficient")),
 )
 
 
