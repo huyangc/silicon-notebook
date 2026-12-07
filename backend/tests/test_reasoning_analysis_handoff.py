@@ -36,7 +36,7 @@ class AnalysisModel:
             }, ensure_ascii=False)
         if '"relevant"' in schema_hint:
             return json.dumps({"relevant": []})
-        self.answer_inputs.append(str(messages))
+        self.answer_inputs.append(messages[-1]["content"])
         return json.dumps({"answer": "流程比较须满足适用条件。", "grounded": False})
 
 
@@ -87,6 +87,55 @@ def test_next_round_receives_snapshot_and_final_turn_replaces_it(arepo):
     assert "初步判断" in model.reflect_inputs[1]
     assert result.analysis.findings[0].conclusion == "修订后的判断"
     assert result.analysis.stop_reason == "evidence_sufficient"
+
+
+@pytest.mark.parametrize("steps,final,stop_reason", [
+    (3, {"next_action": "answer", "sufficient": True, "analysis": None}, "evidence_sufficient"),
+    (3, {"next_action": "answer", "sufficient": False, "analysis": None}, "retrieval_exhausted"),
+    (3, RuntimeError("unavailable"), "model_failure"),
+    (2, None, "budget_exhausted"),
+])
+def test_unchanged_intermediate_analysis_reaches_synthesis(arepo, steps, final, stop_reason):
+    notebook = _seed(arepo)
+    arepo.settings.reasoning_max_steps = steps
+    evidence_key = arepo.list_knowledge(notebook.id, "claim").items[0].id
+    snapshot = _snapshot("该流程仅适用于相同工艺，且低负载下的反例仍需核实。")
+    snapshot["findings"][0]["evidence_keys"] = [evidence_key]
+    decisions = [
+        {"next_action": "add_subquery", "new_sub_query": {"query": "工艺适用条件"},
+         "analysis": snapshot},
+        {"next_action": "add_subquery", "new_sub_query": {"query": "低负载反例"},
+         "analysis": None},
+    ]
+    if final is not None:
+        decisions.append(final)
+    model = RoundModel(decisions)
+    _bind_reasoning(arepo, model)
+    arepo.ask(notebook.id, AskRequest(question="RTL到GDSII流程", mode="reasoning"))
+
+    assert len(model.reflect_inputs) == steps
+    assert f"(id={evidence_key})" in model.reflect_inputs[0]
+    for prompt in model.reflect_inputs[1:]:
+        assert "write null for analysis if unchanged" in prompt
+        ledger = next(json.loads(line) for line in prompt.splitlines()
+                      if line.startswith('{"findings":'))
+        assert ledger["findings"] == snapshot["findings"]
+        assert ledger["unresolved"] == snapshot["unresolved"]
+        assert ledger["issues"] == []
+
+    assert model.answer_inputs
+    payload = next(json.loads(line) for line in model.answer_inputs[0].splitlines()
+                   if line.startswith('{"findings":'))
+    assert payload["unresolved"] == snapshot["unresolved"]
+    assert payload["stop_reason"] == stop_reason
+    assert payload["issues"] == []
+    assert len(payload["findings"]) == 1
+    finding = payload["findings"][0]
+    assert {field: finding[field] for field in ("id", "aspect", "conclusion", "status")} == {
+        field: snapshot["findings"][0][field] for field in ("id", "aspect", "conclusion", "status")
+    }
+    assert [item["key"] for item in finding["available_evidence"]] == [evidence_key]
+    assert finding["missing_evidence_keys"] == []
 
 
 @pytest.mark.parametrize("last,steps,expected", [

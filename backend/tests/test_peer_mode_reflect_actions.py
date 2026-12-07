@@ -244,9 +244,10 @@ def _digest(kg_actions, **extra):
 #: 2026-10-22 重算:全开的闸里加入文档内导航(``section_nav``,两条动作说明、两个
 #: schema 分支、scope 字段清单里的 ``browse_sections.query``)。
 #: 2026-11-05 重算：通用分析快照进入reflect schema，证据充分与检索耗尽分别表达。
+#: 分析快照移到 schema 末尾，反思提示允许用 null 复用未变化的快照。
 _SINGLE_LIBRARY_DIGESTS = {
-    True: "aa40db8793ca4edf058a76401c4db171039e99b590d8a275d3da242ac42fb78f",
-    False: "03b5ae9f2130655e3dd43020f5e790b4ee5ec46edb1b7183d3e8a475cd3ecc00",
+    True: "18af2f842ee3a00878034165b2cce24e3278858d57fdb46387a144de7edec4cb",
+    False: "74abcdbe10d79a9355da0b59c037d31798113ee6a320376b770d5cff6d0f26c3",
 }
 
 

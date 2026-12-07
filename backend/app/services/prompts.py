@@ -18,11 +18,12 @@ from dataclasses import dataclass
 from typing import List, Optional, Sequence, Tuple
 
 from app.core.query_syntax import quoted_phrases
-from app.domain.reflect_action import ReflectActionSpec
 from app.domain.analysis_handoff import (
-    ANALYSIS_FINDINGS_MAX, ANALYSIS_TEXT_MAX_CHARS, ANALYSIS_KEY_MAX_CHARS,
-    ANALYSIS_EVIDENCE_KEYS_MAX, ANALYSIS_UNRESOLVED_MAX,
+    ANALYSIS_EVIDENCE_KEYS_MAX,
+    ANALYSIS_FINDINGS_MAX,
+    ANALYSIS_UNRESOLVED_MAX,
 )
+from app.domain.reflect_action import ReflectActionSpec
 from app.domain.report_followup import REPORT_BLOCK_END, REPORT_EVIDENCE_NOT_LOADED
 # The one literal the four server-side readers of ``source_scoped`` share (see
 # its definition); the reflect prompt is the fourth.
@@ -1042,6 +1043,8 @@ def reflect_schema_hint(
     # fills one slot for the action it chose instead of picking among
     # look-alike fields. It is unconditional because exact_lookup exists in
     # every gate combination (search_elements only where its gate is open).
+    # Put the nested analysis last so a missing brace there cannot swallow the
+    # search arguments or the trace reason.
     return (
         '{"sufficient":false,"next_action":"' + actions + '",'
         + expand_branch +
@@ -1056,11 +1059,11 @@ def reflect_schema_hint(
         + plugin_projection.schema_branches
         + outline_branch
         + answer_layout_field
-        + '"analysis":{"findings":[{"id":"","aspect":"","conclusion":"",'
-        '"status":"supported|refuted|uncertain","evidence_keys":[""]}],"unresolved":[""]},'
         + '"query":"",'
-        + keywords_field +
-        '"reason":""}'
+        + keywords_field
+        + '"reason":"",'
+        + '"analysis":{"findings":[{"id":"","aspect":"","conclusion":"",'
+        '"status":"supported|refuted|uncertain","evidence_keys":[""]}],"unresolved":[""]}}'
     )
 
 
@@ -1889,24 +1892,28 @@ def reflect_prompt(
         "sufficient=true only when that per-aspect check passes. If retrieval "
         "keeps failing, choose answer with sufficient=false and retain the gaps. "
         "reason: one line.\n"
-        "Maintain analysis as a COMPLETE current snapshot, not a log of thoughts: "
-        "findings are concise conclusions about aspects, comparisons, conditions "
-        "or alternatives, each with a stable id, aspect, conclusion, status "
-        "(supported/refuted/uncertain), and evidence_keys copied from candidate ids. "
-        "Preserve qualifiers and counterevidence; missing support means uncertain, "
-        "never refuted. Revise earlier findings when new evidence changes them. "
-        f"Include remaining questions in unresolved. At most {ANALYSIS_FINDINGS_MAX} findings, "
+        "Use analysis for the complete current snapshot the writing model will verify. "
+        "Leave out the thought process. Record only findings that affect the final answer, "
+        "each with a stable id, aspect, conclusion, status (supported/refuted/uncertain), "
+        "and evidence_keys copied from candidate ids. Keep each conclusion to one concise "
+        "sentence with the core finding and its essential qualifiers, scope conditions "
+        "and counterevidence. Avoid verbatim paper titles and quotations. "
+        "Missing support means uncertain. Use refuted only when evidence refutes the finding. "
+        "Revise earlier findings when new evidence changes them and list remaining gaps in unresolved. "
+        f"At most {ANALYSIS_FINDINGS_MAX} findings, "
         f"{ANALYSIS_EVIDENCE_KEYS_MAX} evidence keys per finding, {ANALYSIS_UNRESOLVED_MAX} "
-        f"unresolved questions; text fields at most {ANALYSIS_TEXT_MAX_CHARS} characters "
-        f"and ids/keys at most {ANALYSIS_KEY_MAX_CHARS}. Submit analysis on retrieval turns AND the final "
-        "answer/sufficient turn. It will be handed to the writing model for verification.\n"
+        "unresolved items. On intermediate retrieval turns, write null for analysis if no finding "
+        "or unresolved item changed. The host retains the previous snapshot. Submit an updated "
+        "complete snapshot whenever new evidence establishes or revises a finding or gap. "
+        "On the final answer/sufficient turn, submit the complete snapshot if anything changed "
+        "or no snapshot exists yet. Otherwise, write null for analysis.\n"
         f"{completeness_rule}"
         # Keep every question-independent rule ahead of question-dependent
         # grounding and candidates, in the same user message. This changes
         # only text order, not the Legacy decision or evidence projection.
         "Return JSON only matching the schema: query is the search string of "
-        "the action you chose; write null for every branch or field that "
-        "action does not use.\n\n"
+        "the action you chose. Write null for unused branches and fields. "
+        "Follow the snapshot rules above for analysis.\n\n"
         f"{quoted_phrase_grounding(question)}"
         f"Question: {question}\n\n"
         f"Candidates so far:\n{candidates_summary}"
