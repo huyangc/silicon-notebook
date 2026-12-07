@@ -685,6 +685,7 @@ class ScheduledJsonChatClient(_ScheduledAdapter):
                     content,
                     response_schema_hint,
                     allow_repair=repair_mode in {"shadow", "on"},
+                    finish_reason=str((stats_sink or {}).get("finish_reason") or ""),
                 )
                 shape = validate_model_json_shape(
                     parsed.content, response_schema_hint
@@ -703,6 +704,10 @@ class ScheduledJsonChatClient(_ScheduledAdapter):
             if parsed.trailing_data:
                 self._emit_json_repair_event(
                     status="trimmed", reason="trailing_data"
+                )
+            if parsed.missing_close_brace:
+                self._emit_json_repair_event(
+                    status="closed", reason="missing_close_brace"
                 )
             if parsed.duplicated_open:
                 self._emit_json_repair_event(

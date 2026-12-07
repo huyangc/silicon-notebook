@@ -1606,6 +1606,36 @@ def _noted_rows(provider, stage, error, workload_id):
     return sink
 
 
+@pytest.mark.parametrize("finish_reason", ["stop", "length"])
+def test_finish_reason_controls_missing_brace_recovery_and_event(finish_reason):
+    class StatsChat(_Chat):
+        supports_call_stats = True
+
+        def chat_json(self, messages, response_schema_hint, **kwargs):
+            kwargs[provider_mod.CALL_STATS_KWARG]["finish_reason"] = finish_reason
+            return '{"reason":"核实"'
+
+    events = _EventLog()
+    provider = _provider(
+        chat=StatsChat(), events=events, registry=_registry(bind_reasoning=True),
+    )
+    try:
+        client = provider.chat("reasoning_agent")
+        if finish_reason == "stop":
+            assert json.loads(client.chat_json([], '{"reason":""}')) == {"reason": "核实"}
+        else:
+            with pytest.raises(provider_mod.ModelInvocationError) as caught:
+                client.chat_json([], '{"reason":""}')
+            assert caught.value.finish_reason == "length"
+        closed = [
+            (event["status"], event["reason"]) for event in events.events
+            if event.get("kind") == "model_json_repair" and event["status"] == "closed"
+        ]
+        assert closed == ([("closed", "missing_close_brace")] if finish_reason == "stop" else [])
+    finally:
+        provider.close()
+
+
 def test_rejected_reply_reason_reaches_the_ask_payload_as_detail():
     class LengthStats(_Chat):
         supports_call_stats = True

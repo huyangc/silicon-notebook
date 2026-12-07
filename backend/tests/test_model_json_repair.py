@@ -24,6 +24,111 @@ PLAN_SCHEMA = '{"sub_queries":[{"query":"","types":[]}]}'
 OPTIONAL_SCHEMA = '{"edge_type":null}'
 
 
+@pytest.fixture
+def reflect_hint():
+    from app.services.prompts import reflect_schema_hint
+
+    return reflect_schema_hint(search_chunks=True, keyword_search=True)
+
+
+@pytest.mark.parametrize("allow_repair", [False, True])
+@pytest.mark.parametrize("bare_quotes", [False, True])
+def test_missing_analysis_brace_preserves_findings_and_root_fields(
+    reflect_hint, allow_repair, bare_quotes,
+):
+    conclusion = 'C. Hwang等"A low-jitter PLL"[1]指出'
+    raw = (
+        '{"analysis":{"findings":[{"conclusion":'
+        + (f'"{conclusion}"' if bare_quotes else json.dumps(conclusion))
+        + '}],"query":"PLL","keywords":["抖动"],"reason":"核实"}'
+    )
+    parsed = parse_model_json_object(raw, reflect_hint, allow_repair=allow_repair)
+    assert parsed.missing_close_brace and not parsed.repaired
+    assert parsed.inner_quotes == bare_quotes
+    assert json.loads(parsed.content) == {
+        "analysis": {"findings": [{"conclusion": conclusion}]},
+        "query": "PLL", "keywords": ["抖动"], "reason": "核实",
+    }
+
+
+def test_shared_keys_stay_inside_new_sub_query(reflect_hint):
+    raw = '{"new_sub_query":{"query":"PLL","reason":"核实","analysis":{},"keywords":[]} ```'
+    parsed = parse_model_json_object(raw, reflect_hint, allow_repair=False)
+    assert parsed.trailing_data and parsed.missing_close_brace
+    assert json.loads(parsed.content) == {
+        "new_sub_query": {"query": "PLL", "reason": "核实"},
+        "analysis": {}, "keywords": [],
+    }
+
+
+def test_missing_brace_does_not_overwrite_existing_root_key(reflect_hint):
+    raw = '{"query":"first","analysis":{"findings":[],"query":"second"}'
+    parsed = parse_model_json_object(raw, reflect_hint, allow_repair=False)
+    assert parsed.content == raw + "}"
+
+
+@pytest.mark.parametrize("raw", [
+    '{"analysis":{"findings":[],"query":"first","query":"second"}',
+    '{"analysis":{"findings":[{"id":"first","id":"second"}]}',
+    '{"query":"first","query":"second"',
+])
+def test_missing_brace_cannot_discard_a_duplicate_property(raw, reflect_hint):
+    with pytest.raises(ModelJsonRepairError):
+        parse_model_json_object(raw, reflect_hint, allow_repair=True, finish_reason="stop")
+
+
+def test_missing_root_brace_after_schema_object(reflect_hint):
+    raw = '{"analysis":{"findings":[]}'
+    parsed = parse_model_json_object(raw, reflect_hint, allow_repair=False)
+    assert parsed.missing_close_brace and parsed.content == raw + "}"
+
+
+@pytest.mark.parametrize("finish_reason", ["length", " MAX_TOKENS "])
+@pytest.mark.parametrize("raw", [
+    '{"analysis":{"findings":[],"query":"q"}',
+    '{"analysis":{"findings":[]}',
+    '{"reason":"核实"',
+])
+def test_truncation_never_inserts_a_closer(raw, finish_reason, reflect_hint):
+    with pytest.raises(ModelJsonRepairError):
+        parse_model_json_object(raw, reflect_hint, allow_repair=True, finish_reason=finish_reason)
+
+
+@pytest.mark.parametrize("finish_reason", ["", "unknown"])
+def test_missing_root_brace_after_scalar_requires_stop(finish_reason):
+    with pytest.raises(ModelJsonRepairError):
+        parse_model_json_object(
+            '{"answer":"x","grounded":true', ANSWER_SCHEMA,
+            allow_repair=True, finish_reason=finish_reason,
+        )
+
+
+def test_stop_allows_missing_root_brace_after_scalar():
+    raw = '{"answer":"x","grounded":true'
+    parsed = parse_model_json_object(raw, ANSWER_SCHEMA, allow_repair=False, finish_reason=" STOP ")
+    assert parsed.missing_close_brace and parsed.content == raw + "}"
+
+
+@pytest.mark.parametrize("raw", [
+    '{"answer": {"answer":"x","grounded":true}',
+    '{"answer":"unfinished', '{"answer":["open"', '{"answer":[1}',
+    '{"answer":{"x":1', '{"answer":"x"} 以上',
+    '{"analysis":{"findings":[],"query":"q"}\n注意：上一条JSON中字段有误',
+])
+def test_stop_cannot_complete_other_structural_faults(raw, reflect_hint):
+    hint = reflect_hint if "analysis" in raw else ANSWER_SCHEMA
+    with pytest.raises(ModelJsonRepairError):
+        parse_model_json_object(raw, hint, allow_repair=True, finish_reason="stop")
+
+
+@pytest.mark.parametrize("answer", ['频率为"100 MHz"时', 'C. Hwang等"A low-jitter PLL"[1]指出'])
+def test_numeric_text_after_inner_quote_only_absorbed_in_object_values(answer):
+    parsed = parse_model_json_object(f'{{"answer":"{answer}"}}', ANSWER_SCHEMA, allow_repair=False)
+    assert parsed.inner_quotes and json.loads(parsed.content)["answer"] == answer
+    with pytest.raises(ModelJsonRepairError):
+        parse_model_json_object(f'{{"answer":["{answer}"]}}', ANSWER_SCHEMA, allow_repair=False)
+
+
 @pytest.mark.parametrize(
     ("raw", "schema", "expected"),
     [
