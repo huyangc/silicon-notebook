@@ -83,7 +83,7 @@ def test_missing_root_brace_after_schema_object(reflect_hint):
     assert parsed.missing_close_brace and parsed.content == raw + "}"
 
 
-@pytest.mark.parametrize("finish_reason", ["length", " MAX_TOKENS "])
+@pytest.mark.parametrize("finish_reason", ["length", " MAX_TOKENS ", "content_filter"])
 @pytest.mark.parametrize("raw", [
     '{"analysis":{"findings":[],"query":"q"}',
     '{"analysis":{"findings":[]}',
@@ -92,6 +92,16 @@ def test_missing_root_brace_after_schema_object(reflect_hint):
 def test_truncation_never_inserts_a_closer(raw, finish_reason, reflect_hint):
     with pytest.raises(ModelJsonRepairError):
         parse_model_json_object(raw, reflect_hint, allow_repair=True, finish_reason=finish_reason)
+
+
+@pytest.mark.parametrize("raw", [
+    '{"analysis":{"findings":[],"unresolved":[],"next_action":"search_chunks","query":"PLL","extra":true}',
+    '{"analysis":{"next_action":"search_chunks","query":"PLL"}',
+    '{"query":"first","analysis":{"findings":[],"reason":"核实","query":"second"}',
+])
+def test_ambiguous_root_suffix_inside_nested_object_is_rejected(raw, reflect_hint):
+    with pytest.raises(ModelJsonRepairError):
+        parse_model_json_object(raw, reflect_hint, allow_repair=True, finish_reason="stop")
 
 
 @pytest.mark.parametrize("finish_reason", ["", "unknown"])

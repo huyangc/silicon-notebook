@@ -1147,24 +1147,31 @@ def _restarted_object(
     return None
 
 
-_TRUNCATION_FINISH_REASONS = {"length", "max_tokens"}
+_TRUNCATION_FINISH_REASONS = {"length", "max_tokens", "content_filter"}
+_AMBIGUOUS_ROOT_SUFFIX = -1
 
 
 def _root_suffix_comma(
     properties: list[tuple[int | None, str]], nested: dict[str, Any],
     example: dict[str, Any], root_keys: set[str],
 ) -> int | None:
-    """Only the first root-only property can start a schema-backed suffix."""
+    """Return the split comma, ``None`` if no root-only suffix exists, or
+    ``_AMBIGUOUS_ROOT_SUFFIX`` when a suspected root suffix cannot be hoisted
+    unambiguously."""
     split = None
     kept_nested_key = False
     for comma, key in properties:
         if key in example and key not in nested:
-            if not kept_nested_key or comma is None or key in root_keys:
-                return None
+            if key in root_keys:
+                if split is not None:
+                    return _AMBIGUOUS_ROOT_SUFFIX
+                continue
+            if not kept_nested_key or comma is None:
+                return _AMBIGUOUS_ROOT_SUFFIX
             if split is None:
                 split = comma
         elif split is not None:
-            return None
+            return _AMBIGUOUS_ROOT_SUFFIX
         elif key in nested:
             kept_nested_key = True
     return split
@@ -1238,6 +1245,8 @@ def _missing_close_brace_object(
         if nested_schema is None:
             return None
         split = _root_suffix_comma(nested_keys, nested_schema, example, root_keys)
+        if split == _AMBIGUOUS_ROOT_SUFFIX:
+            return None
         if split is not None:
             insert_at = split
         elif nested_end != len(text):
