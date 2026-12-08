@@ -188,9 +188,9 @@ def _run_worker(request: dict, env: dict[str, str], event: Event, activity: _Act
         check_cancelled(event)
         if terminal.get("error_type") == "timeout":
             raise PresentationGenerationError("tool_timeout", TOOL_TIMEOUT_MESSAGE)
-        if terminal.get("type") == "error":
+        if terminal.get("error_type") == "provider_failed":
             raise PresentationGenerationError("ppt_harness_failed", _RUN_ERROR)
-        if proc.returncode != 0 or terminal.get("type") != "done":
+        if terminal.get("type") == "error" or proc.returncode != 0 or terminal.get("type") != "done":
             raise _HarnessLocalError()
         completed = True
         return terminal["final_response"]

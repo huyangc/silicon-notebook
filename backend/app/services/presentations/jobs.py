@@ -517,7 +517,7 @@ class PresentationJobs:
             self._update(
                 directory, meta, status="generating", stage="drawing", title=outline.title,
                 total_pages=len(outline.slides), outline=outline.model_dump(mode="json"),
-                slides=_initial_slides(outline, config), run_started_at=_now(),
+                outline_confirmed=True, slides=_initial_slides(outline, config), run_started_at=_now(),
             )
             detail = self._launch(directory, meta)
         publish_snapshot(user_id)
@@ -542,18 +542,30 @@ class PresentationJobs:
                 )
             )
             slides = []
+            reopen_outline = False
             if has_reusable_outline:
                 config = PresentationStyleConfig.model_validate(meta["style_config"])
-                slides = _initial_slides(PresentationOutline.model_validate(outline), config)
-                workspace.mkdir(parents=True, exist_ok=True)
-                for child in workspace.iterdir():
-                    if child == images:
-                        continue
-                    if child.is_symlink() or not child.is_dir():
-                        child.unlink()
-                    else:
-                        shutil.rmtree(child)
-                status, stage, total_pages = "generating", "drawing", len(outline["slides"])
+                if config.generation_flow == "outline_first" and meta.get("outline_confirmed") is False:
+                    self._update(
+                        directory, meta, status="outline_ready", stage="outline_ready",
+                        completed_pages=0, total_pages=len(outline["slides"]), outline=outline,
+                        error_code="", user_message="", download_ready=False, slides=[],
+                        pptx_filename="", pptx_path="", preview_paths={}, preview_hashes={},
+                        revision_notice="", activity_log=[],
+                    )
+                    detail = PresentationDetail.model_validate(meta)
+                    reopen_outline = True
+                else:
+                    slides = _initial_slides(PresentationOutline.model_validate(outline), config)
+                    workspace.mkdir(parents=True, exist_ok=True)
+                    for child in workspace.iterdir():
+                        if child == images:
+                            continue
+                        if child.is_symlink() or not child.is_dir():
+                            child.unlink()
+                        else:
+                            shutil.rmtree(child)
+                    status, stage, total_pages = "generating", "drawing", len(outline["slides"])
             else:
                 if workspace.is_symlink():
                     workspace.unlink()
@@ -562,13 +574,14 @@ class PresentationJobs:
                 workspace.mkdir(parents=True, exist_ok=True)
                 status, stage, total_pages = "planning", "planning", 0
                 outline = None
-            self._update(
-                directory, meta, status=status, stage=stage, completed_pages=0, total_pages=total_pages,
-                outline=outline, error_code="", user_message="", download_ready=False, slides=slides,
-                pptx_filename="", pptx_path="", preview_paths={}, preview_hashes={}, revision_notice="",
-                activity_log=[], run_started_at=_now(),
-            )
-            detail = self._launch(directory, meta, None)
+            if not reopen_outline:
+                self._update(
+                    directory, meta, status=status, stage=stage, completed_pages=0, total_pages=total_pages,
+                    outline=outline, error_code="", user_message="", download_ready=False, slides=slides,
+                    pptx_filename="", pptx_path="", preview_paths={}, preview_hashes={}, revision_notice="",
+                    activity_log=[], run_started_at=_now(),
+                )
+                detail = self._launch(directory, meta, None)
         publish_snapshot(user_id)
         return detail
 
@@ -1219,14 +1232,14 @@ class PresentationJobs:
                 }
                 planned["source_materials"] = materials
             if config.generation_flow == "outline_first":
-                return {**planned, "status": "outline_ready", "stage": "outline_ready"}
+                return {**planned, "status": "outline_ready", "stage": "outline_ready", "outline_confirmed": False}
             with self._lock:
                 check_cancelled(event)
                 meta = _read(directory)
                 if meta is None or meta.get("deleted"):
                     raise PresentationCancelled
                 self._update(directory, meta, **planned, status="generating", stage="drawing",
-                             slides=_initial_slides(outline, config))
+                             outline_confirmed=True, slides=_initial_slides(outline, config))
             publish_snapshot(initial["user_id"])
         else:
             outline = PresentationOutline.model_validate(initial["outline"])

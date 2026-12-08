@@ -2663,3 +2663,55 @@ def test_harness_worker_env_omits_official_deepseek_base_url(tmp_path):
         tmp_path, "/usr/bin/python3", SimpleNamespace(base_url="https://proxy.example/v1", api_key="test-key"),
     )
     assert custom["DEEPSEEK_BASE_URL"] == "https://proxy.example/v1"
+
+
+def test_retry_unconfirmed_outline_returns_to_outline_review(world):
+    job_id = _start(world, generation_flow="outline_first")
+    draft = _await(world, job_id, "outline_ready")
+    url = f"{world.base}/{job_id}"
+    assert world.client.post(url + "/cancel", headers=world.owner).status_code == 200
+    assert _get(world, job_id)["status"] == "cancelled"
+    world.models.workloads.clear()
+
+    response = world.client.post(url + "/retry", headers=world.owner)
+    assert response.status_code == 202, response.text
+    retried = response.json()
+    assert (retried["id"], retried["status"], retried["stage"]) == (job_id, "outline_ready", "outline_ready")
+    assert retried["outline"] == draft["outline"]
+    assert world.models.workloads == []
+
+
+def test_harness_local_worker_error_does_not_open_circuit_breaker(tmp_path, monkeypatch):
+    from app.services.presentations import harness_engine
+
+    class _FakeProc:
+        pid = 999999
+        returncode = 0
+
+        def __init__(self, payload: dict):
+            self.stdin = io.StringIO()
+            self.stdout = io.StringIO(json.dumps(payload) + "\n")
+
+        def poll(self):
+            return 0
+
+        def wait(self):
+            return 0
+
+    monkeypatch.setattr(
+        harness_engine.subprocess, "Popen", lambda *args, **kwargs: _FakeProc({"type": "error", "error_type": "local_failed"}),
+    )
+    with pytest.raises(harness_engine._HarnessLocalError):
+        harness_engine._run_worker(
+            {"cwd": str(tmp_path), "request_timeout_seconds": 5.0}, {}, threading.Event(), lambda *_: None,
+        )
+
+    monkeypatch.setattr(
+        harness_engine.subprocess, "Popen",
+        lambda *args, **kwargs: _FakeProc({"type": "error", "error_type": "provider_failed"}),
+    )
+    with pytest.raises(harness_engine.PresentationGenerationError) as exc_info:
+        harness_engine._run_worker(
+            {"cwd": str(tmp_path), "request_timeout_seconds": 5.0}, {}, threading.Event(), lambda *_: None,
+        )
+    assert not isinstance(exc_info.value, harness_engine._HarnessLocalError)
