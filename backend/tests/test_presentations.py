@@ -122,6 +122,7 @@ max_output_tokens = 8192
 
 [bindings]
 report_section = "presentation"
+query_rewrite = "presentation"
 """, encoding="utf-8")
     monkeypatch.setenv("MODEL_SERVICES_CONFIG", str(toml))
     monkeypatch.setenv("MODEL_BINDINGS_STRICT", "false")
@@ -333,6 +334,68 @@ def _harness_project(job, *, activity=None, contents=""):
                 activity("exporting")
                 activity("checking")
     return project
+
+
+@pytest.mark.process_contract
+def test_harness_search_releases_shared_slot_and_reacquires_it(harness_presentation):
+    job = harness_presentation
+    worker_started, allow_search, search_finished, allow_finish, unrelated_started = (
+        threading.Event() for _ in range(5)
+    )
+
+    def chat_json(messages, _schema, **kwargs):
+        if messages:
+            unrelated_started.set()
+        else:
+            assert model_interaction_is_private()
+        return "{}"
+
+    models = RuntimeModelProvider(
+        job.settings, None, registry=job.registry, chat_factory=lambda _: SimpleNamespace(chat_json=chat_json),
+    )
+
+    def retrieve(_notebook, _query, *, user_id, cancel_event):
+        assert models.chat("query_rewrite").chat_json([], {}, cancel_event=cancel_event) == "{}"
+        return _bridge_evidence()
+
+    def run(_request, env, _event, _activity):
+        worker_started.set()
+        assert allow_search.wait(_WAIT)
+        assert _bridge_cli(env, "search", "--query", "检索词")["items"]
+        search_finished.set()
+        assert allow_finish.wait(_WAIT)
+        _harness_project(job)
+        return "完成"
+
+    engine = job.engine(run, evidence_retriever=retrieve)
+    engine._models = models
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            generated = pool.submit(
+                engine.generate, job.workspace, job.source, job.config, job.outline, job.event,
+                lambda *_, **_kwargs: None, notebook_id="notebook", user_id="user",
+            )
+            try:
+                assert worker_started.wait(_WAIT)
+                unrelated = pool.submit(models.chat(SVG_WORKLOAD).chat_json, [{"role": "user", "content": "other"}], {})
+                snapshot = _until(lambda: models.scheduler_snapshot("presentation"), lambda value: value.queued == 1)
+                assert snapshot.active == snapshot.maximum == 1
+                assert not unrelated_started.is_set()
+                allow_search.set()
+                assert unrelated.result(timeout=_WAIT) == "{}"
+                assert search_finished.wait(_WAIT)
+                assert models.scheduler_snapshot("presentation").active == 1
+            except BaseException:
+                job.event.set()
+                raise
+            finally:
+                allow_search.set()
+                allow_finish.set()
+            pptx, previews = generated.result(timeout=_WAIT)
+            assert pptx.is_file() and previews.keys() == {1, 2}
+            assert models.scheduler_snapshot("presentation").active == 0
+    finally:
+        models.close()
 
 
 @pytest.mark.parametrize(("contents", "quality_error", "failure"), [
@@ -1066,6 +1129,81 @@ def test_notebook_bridge_cli_search_and_image_fetch(tmp_path):
 
 
 @pytest.mark.process_contract
+@pytest.mark.parametrize("revoke_during", ["before_requests", "asset_lookup", "search_permission"])
+def test_background_presentation_rechecks_notebook_read_access(
+    world, harness_presentation, monkeypatch, revoke_during,
+):
+    runtime = world.repo._runtime
+    jobs = runtime.presentations
+    job = harness_presentation
+    reader_id = world.reader_profile.id
+    answer_id = save_owned_answer(world.repo, world.notebook_id, reader_id, "What did I learn?")
+    started, resume, checked = (threading.Event() for _ in range(3))
+    results = []
+    image_reads = []
+    _, image = _bridge_image(world.storage, world.notebook_id)
+
+    def revoke_access():
+        runtime.sharing.remove_member(world.notebook_id, reader_id)
+
+    def read_asset(asset_id):
+        image_reads.append(asset_id)
+        if revoke_during == "asset_lookup":
+            revoke_access()
+        return image
+
+    def can_read(notebook_id, user_id):
+        allowed = runtime.sharing_store.user_can_read_notebook(notebook_id, user_id)
+        if allowed and revoke_during == "search_permission":
+            revoke_access()
+        return allowed
+
+    def ask_evidence(_notebook, request, **kwargs):
+        assert model_interaction_is_private()
+        assert (request.question, request.mode) == ("检索词", "chunk")
+        return _bridge_evidence()
+
+    monkeypatch.setattr(runtime, "ask_service", lambda: SimpleNamespace(ask_evidence=ask_evidence))
+    assert jobs._evidence_retriever(world.notebook_id, "检索词", user_id=reader_id, cancel_event=job.event).items
+
+    def run(_request, env, _event, _activity):
+        started.set()
+        assert resume.wait(_WAIT)
+        actions = [("search", "--query", "检索词"), ("fetch-image", "--asset-id", "asset")]
+        if revoke_during == "asset_lookup":
+            actions.reverse()
+        results.extend(_bridge_cli(env, *action, expected=1) for action in actions)
+        checked.set()
+        return job.outline.model_dump_json()
+
+    engine = HarnessPptEngine(
+        settings=job.settings, models=SimpleNamespace(registry=job.registry), adapter=job.adapter,
+        source_files=runtime.source_files, sources=_bridge_image_sources(), asset_reader=read_asset,
+        runner=run, evidence_retriever=jobs._evidence_retriever, can_read_notebook=can_read,
+    )
+    monkeypatch.setattr(jobs, "_engine", engine)
+    monkeypatch.setattr(runtime, "ask_service", pytest.fail)
+    monkeypatch.setattr("app.services.presentations.jobs.harness_sdk_available", lambda: True)
+    response = world.client.post(world.base + "/from-answer", headers=world.reader, json={"answer_id": answer_id})
+    try:
+        assert response.status_code == 202, response.text
+        assert started.wait(_WAIT)
+        if revoke_during == "before_requests":
+            revoke_access()
+    finally:
+        resume.set()
+    assert checked.wait(_WAIT)
+    assert results == [{"ok": False, "error": "access_denied"}] * 2
+    assert image_reads == (["asset"] if revoke_during == "asset_lookup" else [])
+    with pytest.raises(PresentationGenerationError, match="access_denied"):
+        jobs._evidence_retriever(world.notebook_id, "检索词", user_id=reader_id, cancel_event=job.event)
+    job_id = response.json()["id"]
+    _until(lambda: jobs.get(world.notebook_id, job_id, reader_id), lambda detail: detail.status == "outline_ready")
+    images = _directory(world, job_id) / "workspace" / "images"
+    assert not list(images.iterdir())
+
+
+@pytest.mark.process_contract
 def test_harness_notebook_materials_preview_and_framework_reuse(world, harness_presentation, monkeypatch):
     jobs = world.repo._runtime.presentations
     job = harness_presentation
@@ -1661,6 +1799,38 @@ def test_outline_confirmation_preview_download_and_row_isolation(world):
     assert not _directory(world, job_id).exists()
 
 
+@pytest.mark.parametrize("retry", [False, True])
+def test_saved_outline_renders_after_originating_conversation_is_deleted(world, retry):
+    job_id = _start(world, generation_flow="outline_first")
+    draft = _await(world, job_id, "outline_ready")
+    url = f"{world.base}/{job_id}"
+    if retry:
+        world.adapter.export_error = PptMasterToolError("test export failure")
+        assert world.client.post(url + "/confirm-outline", headers=world.owner, json=draft["outline"]).status_code == 202
+        assert _await(world, job_id, "failed")["error_code"] == "pptx_export_failed"
+        world.adapter.export_error = None
+
+    ask_state = world.repo._runtime.ask_state
+    conversation_id = ask_state.answer_memory_source(world.answer)["conversation_id"]
+    ask_state.delete_conversation(conversation_id)
+    with pytest.raises(KeyError):
+        ask_state.answer_memory_source(world.answer)
+
+    world.models.workloads.clear()
+    if retry:
+        response = world.client.post(url + "/retry", headers=world.owner)
+    else:
+        response = world.client.post(url + "/confirm-outline", headers=world.owner, json=draft["outline"])
+    assert response.status_code == 202, response.text
+    done = _await(world, job_id, "done")
+    assert done["download_ready"] and done["outline"] == draft["outline"]
+    assert done["source_materials"] == draft["source_materials"]
+    assert world.models.workloads == ["report_section"]
+    input_source = world.models.svg_inputs[-1]["source"]
+    assert input_source["question"] == draft["source_materials"]["question"]
+    assert input_source["answer"] == draft["source_materials"]["answer"]
+
+
 def test_revise_and_revert_one_page_with_notebook_evidence(world, monkeypatch):
     world.models.outline_pages = 2
     job_id = _start(world, generation_flow="direct")
@@ -1675,9 +1845,10 @@ def test_revise_and_revert_one_page_with_notebook_evidence(world, monkeypatch):
     original_other_raw = (directory / "workspace/presentation/svg_output/02_content.svg").read_bytes()
     assert world.client.post(first_page + "/revert", headers=world.owner).status_code == 409
 
-    def retrieve(notebook_id, payload, *, user_id, cancel_event):
+    def retrieve(notebook_id, query, *, user_id, cancel_event):
         assert (notebook_id, user_id) == (world.notebook_id, world.owner_profile.id)
-        assert (payload.question, payload.mode) == ("新数据", "chunk")
+        assert query == "新数据"
+        assert model_interaction_is_private()
         assert not cancel_event.is_set()
         item = AskEvidenceItem(
             key="k1", kind="chunk", text="补充实验结果",
@@ -1688,7 +1859,7 @@ def test_revise_and_revert_one_page_with_notebook_evidence(world, monkeypatch):
         )
         return AskEvidence(mode="chunk", evidence_kind="retrieval", items=[item, item])
 
-    monkeypatch.setattr(world.repo._runtime, "ask_service", lambda: SimpleNamespace(ask_evidence=retrieve))
+    monkeypatch.setattr(world.repo._runtime.presentations, "_evidence_retriever", retrieve)
     revised_svg = json.dumps({"svg": "<svg xmlns='http://www.w3.org/2000/svg'><text>新封面</text></svg>"})
     world.models.svg_responses = [revised_svg, revised_svg]
     world.adapter.reject_first = True
@@ -1844,6 +2015,26 @@ def test_framework_reorders_legacy_slides_and_exports_notes_offline(world, monke
     assert not updated["revision_notice"]
 
 
+def test_reordered_preview_revision_exceeds_previous_destination_revision(world):
+    world.models.outline_pages = 2
+    job_id = _start(world, generation_flow="direct")
+    original = _await(world, job_id, "done")
+    url = f"{world.base}/{job_id}"
+    response = world.client.post(url + "/slides/1/revise", headers=world.owner, json={"instruction": "修改封面"})
+    assert response.status_code == 202, response.text
+    revised = _await(world, job_id, "done")
+    previous_destination, previous_source = (slide["revision"] for slide in revised["slides"])
+    assert previous_destination == original["slides"][0]["revision"] + 1 == previous_source + 1
+    page_two = world.client.get(url + "/slides/2/preview", headers=world.owner)
+    assert page_two.status_code == 200
+
+    payload = _framework_payload(revised, list(reversed(revised["outline"]["slides"])))
+    assert world.client.post(url + "/framework", headers=world.owner, json=payload).status_code == 202
+    updated = _await(world, job_id, "done")
+    assert updated["slides"][0]["revision"] == previous_destination + 1
+    assert world.client.get(url + "/slides/1/preview", headers=world.owner).content == page_two.content
+
+
 def test_framework_draws_only_inserted_and_edited_slides_with_page_evidence(world, monkeypatch):
     world.models.outline_pages = 3
     job_id = _start(world, generation_flow="direct")
@@ -1855,17 +2046,18 @@ def test_framework_draws_only_inserted_and_edited_slides_with_page_evidence(worl
     original_previews = [world.client.get(f"{url}/slides/{page}/preview", headers=world.owner).content for page in (1, 3)]
     queries = []
 
-    def retrieve(notebook_id, payload, *, user_id, cancel_event):
-        assert (notebook_id, user_id, payload.mode) == (world.notebook_id, world.owner_profile.id, "chunk")
+    def retrieve(notebook_id, query, *, user_id, cancel_event):
+        assert (notebook_id, user_id) == (world.notebook_id, world.owner_profile.id)
+        assert model_interaction_is_private()
         assert not cancel_event.is_set()
-        queries.append(payload.question)
+        queries.append(query)
         item = AskEvidenceItem(
             key="k1", kind="chunk", text="共同证据",
             anchor=AnswerAnchor(key="k1", object_id="", object_type="", label="来源", source_id="s1", element_id="e1"),
         )
         return AskEvidence(mode="chunk", evidence_kind="retrieval", items=[item, item])
 
-    monkeypatch.setattr(world.repo._runtime, "ask_service", lambda: SimpleNamespace(ask_evidence=retrieve))
+    monkeypatch.setattr(world.repo._runtime.presentations, "_evidence_retriever", retrieve)
     drawn = len(world.models.svg_inputs)
     payload = _framework_payload(
         original, [first, {**second, "slide_id": "", "title": "插入页"}, {**second, "key_points": ["新要点"]}, third],
@@ -1882,6 +2074,7 @@ def test_framework_draws_only_inserted_and_edited_slides_with_page_evidence(worl
     assert len(citations) == 1
     assert [call["extra_evidence"] for call in drawings] == [citations, citations]
     assert updated["outline"]["slides"][1]["slide_id"] not in {"", first["slide_id"], second["slide_id"], third["slide_id"]}
+    assert updated["slides"][0]["revision"] == original["slides"][0]["revision"]
     for page, expected in zip((1, 4), original_previews, strict=True):
         assert world.client.get(f"{url}/slides/{page}/preview", headers=world.owner).content == expected
     meta = json.loads((directory / "meta.json").read_text())

@@ -225,6 +225,50 @@ def test_same_service_workloads_share_one_peak():
         scheduler.shutdown()
 
 
+def test_lease_suspends_reentrantly_and_reacquires_one_slot():
+    scheduler = ServiceScheduler("shared", maximum=1)
+    lease = scheduler.acquire_lease(work_context(actor="harness", workload="report_section"))
+    try:
+        with lease.suspend():
+            with lease.suspend():
+                assert scheduler.snapshot().active == 0
+            assert scheduler.snapshot().active == 0
+            rewrite = scheduler.submit(context=work_context(actor="ask", workload="query_rewrite"), invoke=lambda: "ok")
+            assert rewrite.result(timeout=2) == "ok"
+        assert scheduler.snapshot().active == 1
+    finally:
+        lease.close("success")
+        lease.close("success")
+        scheduler.shutdown()
+    assert scheduler.snapshot().active == 0
+
+
+@pytest.mark.parametrize("stopping", ["cancel", "shutdown"])
+def test_lease_resume_stops_when_cancelled_or_shut_down(stopping):
+    scheduler = ServiceScheduler("shared", maximum=1)
+    cancelled, started, release = (threading.Event() for _ in range(3))
+    lease = scheduler.acquire_lease(work_context(actor="harness", cancel_event=cancelled))
+    try:
+        expected = CancelledError if stopping == "cancel" else ModelServiceUnavailable
+        with pytest.raises(expected):
+            with lease.suspend():
+                other = scheduler.submit(context=work_context(actor="ask"), invoke=blocking_call(started, release))
+                assert started.wait(2)
+                if stopping == "cancel":
+                    cancelled.set()
+                else:
+                    scheduler.stop_admission()
+        assert scheduler.snapshot().active == 1
+        release.set()
+        other.result(timeout=2)
+    finally:
+        release.set()
+        lease.close("cancelled")
+        scheduler.shutdown()
+    assert scheduler.snapshot().active == 0
+    assert scheduler.snapshot().breaker_state == "closed"
+
+
 def test_different_services_have_independent_slots():
     first = ServiceScheduler("general", maximum=1)
     second = ServiceScheduler("reasoning", maximum=1)

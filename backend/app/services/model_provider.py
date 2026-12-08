@@ -10,6 +10,7 @@ import threading
 import time
 from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
 from concurrent.futures import wait as wait_futures
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
@@ -36,6 +37,7 @@ from app.core.model_json import (
     validate_model_json_shape,
 )
 from app.core.model_schema import StructuredModelResponseError
+from app.domain.cancellation import CoreCancellation
 from app.domain.model_artifacts import MalformedModelInteraction
 from app.core.model_safety import (
     MODEL_ERROR_MISSING_CONFIG,
@@ -1557,7 +1559,7 @@ class RuntimeModelProvider:
     def run_scheduled_workload(
         self,
         workload_id: str,
-        invoke: Callable[[ModelServiceDefinition], T],
+        invoke: Callable[[ModelServiceDefinition, Callable[[], AbstractContextManager[None]]], T],
         *,
         cancel_event: threading.Event | None = None,
     ) -> T:
@@ -1569,18 +1571,36 @@ class RuntimeModelProvider:
             runtime = self._runtime_for_workload(workload)
         if runtime is None:
             raise ModelServiceUnavailable()
-        adapter = _ScheduledAdapter(self, workload, pinned_runtime=runtime)
-        call = adapter._submit(
-            runtime, lambda: invoke(runtime.service), cancel_event=cancel_event, observe=False,
+        context = make_model_work_context(
+            workload_id=workload.id, priority=ModelPriority(workload.default_priority), cancel_event=cancel_event,
         )
+
+        @contextmanager
+        def admission():
+            # Serialize enqueue with close and release the provider lock before waiting for the slot.
+            with self._lock:
+                if self._closing or self._closed:
+                    raise ModelServiceUnavailable(support_id=context.support_id)
+                yield
+
         try:
-            return call.future.result()
+            lease = runtime.scheduler.acquire_lease(context, admission=admission())
         except CancelledError:
-            if call.context.cancel_event is not None and call.context.cancel_event.is_set():
+            if cancel_event is not None and cancel_event.is_set():
                 raise AskCancelled() from None
-            if not call.future.cancelled():
-                raise
-            raise ModelServiceUnavailable(support_id=call.context.support_id) from None
+            raise ModelServiceUnavailable(support_id=context.support_id) from None
+        try:
+            with interaction_support_scope(context.support_id):
+                result = invoke(runtime.service, lease.suspend)
+        except (CoreCancellation, CancelledError):
+            lease.close("cancelled")
+            raise
+        except BaseException as error:
+            lease.close("failure", error=error)
+            raise
+        else:
+            lease.close("success")
+            return result
 
     def chat(self, workload_id: str):
         workload = self._workload(workload_id, "chat")

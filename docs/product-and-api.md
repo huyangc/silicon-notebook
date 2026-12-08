@@ -5609,6 +5609,8 @@ The caller can run up to two planning or rendering jobs at once.
 `POST /api/notebooks/{notebook_id}/presentations/{presentation_id}/retry` returns 202 and retries a failed
 or cancelled task under its existing ID. A saved outline with all referenced images available resumes at
 `generating` / `drawing`. Otherwise, the task restarts at `planning` and follows its configured generation flow.
+When confirming or retrying a saved outline, rendering uses the stored source snapshot
+if the original answer is unavailable. A new planning attempt still requires the answer.
 Retrying a task in another status or with an active worker returns 409.
 
 `POST /{presentation_id}/cancel` requests cancellation. `DELETE /{presentation_id}`
@@ -5625,8 +5627,12 @@ and draw pages changed by a framework adjustment. Harness runs share the service
 queue, and circuit breaker of the configured `report_section` model service. With autonomous retrieval enabled,
 each of those runs can search the current notebook under the creator's evidence scope
 and fetch verified source images on demand, subject to the per-run tier limits below.
+Each search or image fetch rechecks the creator's notebook read access and returns
+`access_denied` if access has been revoked.
 With autonomous retrieval off, Harness uses the materials already supplied to the run.
 The explicit 「从笔记本检索补充信息」 option for slide and framework adjustments operates independently.
+Explicit supplement retrieval also rechecks notebook read access. Both retrieval paths
+keep their model interactions private.
 Public web search and fetch tools are disabled. Searches and image fetches appear in
 「实时执行动态」 without query text. Successful phases add retrieved citations to 「原始素材」,
 deduplicated by source, element, location and excerpt, and update the copied image count.
@@ -5687,8 +5693,10 @@ the slides being redrawn and adds distinct notebook citations when the update su
 Each retrieval query includes the slide title and adds whole content items as the Ask question
 limit permits. The saved outline retains all slide content.
 The previous PPTX remains downloadable during the build. Success publishes the new outline,
-previews and PPTX together, increments slide revisions, and clears invalid single-slide undo
-history. Failure, cancellation, or process restart restores `done` with the original artifacts
+previews and PPTX together and clears invalid single-slide undo history. A reused slide
+with the same page number and preview keeps that page's revision. An incoming slide that
+moves, is redrawn, or has a changed preview gets a revision greater than both the source
+and destination pages' previous revisions. Failure, cancellation, or process restart restores `done` with the original artifacts
 and a dismissible Chinese `revision_notice`.
 
 | Limit | Value |
