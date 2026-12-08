@@ -8,6 +8,7 @@ import subprocess
 import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -23,12 +24,27 @@ from app.core.config import Settings, get_settings
 from app.core.llm_logging import model_interaction_is_private
 from app.core.request_context import reset_request_user, set_request_user
 from app.main import create_app
-from app.models.ask import AnswerAnchor, AskEvidence, AskEvidenceItem, AskResponse, Citation, CitationImage
+from app.models.ask import (
+    ASK_QUESTION_MAX_CHARS,
+    AnswerAnchor,
+    AskEvidence,
+    AskEvidenceItem,
+    AskResponse,
+    Citation,
+    CitationImage,
+)
 from app.models.identity import UserProfile
-from app.models.presentations import PresentationOutline, PresentationSlideOutline, PresentationStyleConfig
+from app.models.presentations import (
+    PresentationCreateFromAnswerRequest,
+    PresentationOutline,
+    PresentationSlideOutline,
+    PresentationStyleConfig,
+)
 from app.repositories.ports import UploadedSourceFile
 from app.services import background_jobs
 from app.services.knowhow.assets import AssetService
+from app.services.model_circuit_breaker import ServiceCircuitBreaker
+from app.services.model_provider import RuntimeModelProvider
 from app.services.model_registry import SystemModelServiceRegistry
 from app.services.model_work import MalformedModelResponse, ModelProviderError
 from app.services.pending_bus import pending_bus
@@ -40,6 +56,7 @@ from app.services.presentations.adapter import (
     SvgQualityCheckResult,
 )
 from app.services.presentations.engine import (
+    SVG_WORKLOAD,
     PptGenerationEngine,
     PresentationGenerationError,
     _normalize_and_validate_svg,
@@ -47,7 +64,7 @@ from app.services.presentations.engine import (
     slide_name,
 )
 from app.services.presentations.harness_engine import HarnessPptEngine
-from app.services.presentations.jobs import PresentationJobs, PresentationUnavailable
+from app.services.presentations.jobs import PresentationJobs, PresentationNotFound, PresentationUnavailable
 from app.services.presentations.notebook_bridge import (
     MAX_NOTEBOOK_IMAGE_FETCHES_PER_RUN,
     MAX_NOTEBOOK_SEARCHES_PER_RUN,
@@ -55,6 +72,7 @@ from app.services.presentations.notebook_bridge import (
     NotebookRetrievalBridge,
 )
 from app.services.sqlite_repository import SQLiteRepository
+from app.services.startup_warmup import _recover_presentations
 from tests.answer_owner_testkit import save_owned_answer
 
 _WAIT = 5
@@ -200,6 +218,102 @@ def test_harness_plan_can_use_response_and_model_override(harness_presentation):
         job.engine(lambda *_: "invalid").plan(job.workspace, "notebook", job.source, config, job.event)
 
 
+@pytest.mark.parametrize("cancel_while_queued", [False, True])
+def test_harness_waits_for_the_chat_service_slot(harness_presentation, cancel_while_queued):
+    job = harness_presentation
+    chat_started, release_chat, worker_started = (threading.Event() for _ in range(3))
+
+    def chat_json(*args, **kwargs):
+        chat_started.set()
+        assert release_chat.wait(_WAIT)
+        return "{}"
+
+    def run(*args):
+        worker_started.set()
+        return "完成"
+
+    models = RuntimeModelProvider(
+        job.settings, None, registry=job.registry, chat_factory=lambda _: SimpleNamespace(chat_json=chat_json),
+    )
+    engine = job.engine(run)
+    engine._models = models
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            chat = pool.submit(models.chat(SVG_WORKLOAD).chat_json, [], {})
+            try:
+                assert chat_started.wait(_WAIT)
+                harness = pool.submit(engine._run_harness, job.workspace, "brief.md", job.event)
+                snapshot = _until(lambda: models.scheduler_snapshot("presentation"), lambda value: value.queued == 1)
+                assert snapshot.active == snapshot.maximum == 1
+                assert not worker_started.is_set()
+                if cancel_while_queued:
+                    job.event.set()
+                    with pytest.raises(PresentationCancelled):
+                        harness.result(timeout=_WAIT)
+                    assert not worker_started.is_set()
+            finally:
+                release_chat.set()
+            assert chat.result(timeout=_WAIT) == "{}"
+            if not cancel_while_queued:
+                assert harness.result(timeout=_WAIT) == "完成"
+                assert worker_started.is_set()
+    finally:
+        models.close()
+
+
+def test_harness_failures_open_the_shared_breaker(harness_presentation, monkeypatch):
+    job = harness_presentation
+    calls = []
+    failure = PresentationCancelled()
+
+    def run(*args):
+        calls.append(None)
+        raise failure
+
+    def chat_json(*args, **kwargs):
+        pytest.fail("an open breaker must reject chat before invoking the transport")
+
+    def fail_to_launch(*args, **kwargs):
+        raise OSError()
+
+    models = RuntimeModelProvider(
+        job.settings, None, registry=job.registry, chat_factory=lambda _: SimpleNamespace(chat_json=chat_json),
+    )
+    engine = job.engine(run)
+    engine._models = models
+    try:
+        threshold = ServiceCircuitBreaker.TRANSIENT_THRESHOLD
+        for _ in range(threshold):
+            with pytest.raises(PresentationCancelled):
+                engine._run_harness(job.workspace, "brief.md", job.event)
+        assert models.scheduler_snapshot("presentation").breaker_state == "closed"
+
+        with monkeypatch.context() as patch:
+            patch.setattr(harness_engine, "subprocess", SimpleNamespace(
+                Popen=fail_to_launch, PIPE=subprocess.PIPE, DEVNULL=subprocess.DEVNULL,
+            ))
+            patch.setattr(engine, "_runner", harness_engine._run_worker)
+            for _ in range(threshold):
+                with pytest.raises(PresentationGenerationError, match="ppt_harness_failed"):
+                    engine._run_harness(job.workspace, "brief.md", job.event)
+        assert models.scheduler_snapshot("presentation").breaker_state == "closed"
+
+        failure = PresentationGenerationError("ppt_harness_failed", "模型调用失败")
+        for _ in range(threshold):
+            with pytest.raises(PresentationGenerationError, match="ppt_harness_failed"):
+                engine._run_harness(job.workspace, "brief.md", job.event)
+        assert models.scheduler_snapshot("presentation").breaker_state == "open"
+        with pytest.raises(ModelProviderError) as rejected:
+            models.chat(SVG_WORKLOAD).chat_json([], {})
+        assert rejected.value.code == "model_service_unavailable"
+        with pytest.raises(PresentationGenerationError, match="ppt_harness_failed") as rejected:
+            engine._run_harness(job.workspace, "brief.md", job.event)
+        assert "请稍后重试" in rejected.value.message
+        assert len(calls) == 2 * threshold
+    finally:
+        models.close()
+
+
 def _harness_svg(slide, contents: str = "") -> str:
     return (
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" lang="zh-CN" '
@@ -276,6 +390,35 @@ def test_harness_generate_progress_and_deterministic_validation(harness_presenta
         assert deck.slides[0].notes_slide.notes_text_frame.text == "第一段"
         assert previews.keys() == {1, 2}
         assert "<script" not in previews[1].read_text(encoding="utf-8")
+
+
+def test_harness_recompiles_download_after_worker_exports_a_draft(harness_presentation):
+    job = harness_presentation
+    first = job.outline.slides[0]
+
+    def run(*args):
+        project = _harness_project(job)
+        for slide in job.outline.slides:
+            svg = _normalize_and_validate_svg(_harness_svg(slide), slide, job.config.canvas_format, set())
+            (project / "svg_output" / slide_name(slide)).write_text(svg, encoding="utf-8")
+        draft = Presentation()
+        for _ in job.outline.slides:
+            slide = draft.slides.add_slide(draft.slide_layouts[6])
+            slide.shapes.add_textbox(0, 0, 100, 100).text = "旧版图形"
+            slide.notes_slide.notes_text_frame.text = "旧版备注"
+        draft.save(project / "exports" / "presentation.pptx")
+        final_svg = _harness_svg(first).replace(first.title, "最终图形")
+        svg = _normalize_and_validate_svg(final_svg, first, job.config.canvas_format, set())
+        (project / "svg_output" / slide_name(first)).write_text(svg, encoding="utf-8")
+        return "完成"
+
+    path, _ = job.engine(run).generate(
+        job.workspace, job.source, job.config, job.outline, job.event, lambda *args, **kwargs: None,
+    )
+    assert job.adapter.operations == ["check", "export"]
+    slide = Presentation(path).slides[0]
+    assert slide.shapes[0].text == "最终图形"
+    assert slide.notes_slide.notes_text_frame.text == first.speaker_notes
 
 
 @pytest.mark.parametrize(("complete", "contents", "failure"), [
@@ -1745,6 +1888,35 @@ def test_framework_draws_only_inserted_and_edited_slides_with_page_evidence(worl
     assert ((directory / meta["pptx_path"]).parent.parent / "svg_output/04_content.svg").read_bytes() == raw
 
 
+def test_framework_supplement_fits_ask_without_truncating_slide_content(world, monkeypatch):
+    job_id = _start(world, generation_flow="direct")
+    original = _await(world, job_id, "done")
+    slide = {
+        **original["outline"]["slides"][0],
+        "key_points": [f"{number}." + "实验数据" * 125 for number in range(8)],
+        "visual_notes": "布局详情" * 125,
+    }
+    items = [slide["title"], *slide["key_points"], slide["visual_notes"]]
+    assert len("\n".join(items)) > ASK_QUESTION_MAX_CHARS
+    queries = []
+
+    def retrieve(notebook_id, payload, *, user_id, cancel_event):
+        queries.append(payload.question)
+        return AskEvidence(mode="chunk", evidence_kind="none")
+
+    monkeypatch.setattr(world.repo._runtime, "ask_service", lambda: SimpleNamespace(ask_evidence=retrieve))
+    payload = _framework_payload(original, [slide, *original["outline"]["slides"][1:]], supplement_from_notebook=True)
+    response = world.client.post(f"{world.base}/{job_id}/framework", headers=world.owner, json=payload)
+    assert response.status_code == 202, response.text
+    updated = _await(world, job_id, "done")
+    assert not updated["revision_notice"]
+    assert updated["outline"]["slides"] == payload["slides"]
+    assert len(queries) == 1 and len(queries[0]) <= ASK_QUESTION_MAX_CHARS
+    assert queries[0].splitlines()[0] == slide["title"]
+    assert set(queries[0].splitlines()).issubset(items)
+    assert updated["download_ready"]
+
+
 @pytest.mark.parametrize("options", [{"visual_style": "ink-wash"}, {"canvas_format": "ppt43"}])
 def test_framework_redraws_all_slides_after_style_or_canvas_change(world, options):
     world.models.outline_pages = 2
@@ -2121,17 +2293,96 @@ def test_outline_and_running_cancellation_and_delete(world):
     _until(_directory(world, deleting).exists, lambda exists: not exists)
 
 
-def test_startup_recovers_both_interrupted_states(world):
+def test_permanent_notebook_delete_drains_presentation_worker_and_fences_new_work(world, monkeypatch):
+    completed = _start(world, generation_flow="direct")
+    _await(world, completed, "done")
+    jobs = world.repo._runtime.presentations
+    active = {}
+    started, release_worker = threading.Event(), threading.Event()
+
+    def execute(directory, initial, event, *args):
+        active.update(directory=directory, event=event)
+        started.set()
+        assert release_worker.wait(_WAIT)
+        # Model/tool code can still write while responding to cancellation.
+        (directory / "workspace" / "late.svg").write_text("<svg/>", encoding="utf-8")
+        return {}
+
+    monkeypatch.setattr(jobs, "_execute", execute)
+    running = _start(world, generation_flow="direct")
+    runtime = world.repo._runtime
+    owner = world.owner_profile.id
+    parent = _directory(world, running).parent
+    try:
+        assert started.wait(_WAIT)
+        job = runtime.notebook_delete_jobs.request(world.notebook_id, owner)
+        runtime.notebook_delete.run(job["id"])
+        assert not runtime.notebook_delete_jobs.notebook_exists(world.notebook_id)
+        assert not _directory(world, completed).exists()
+        assert active["event"].is_set()
+        assert active["directory"].is_dir()
+        assert json.loads((active["directory"] / "meta.json").read_bytes())["deleted"]
+        with pytest.raises(PresentationNotFound):
+            jobs.start_from_answer(
+                notebook_id=world.notebook_id, user_id=owner, answer_source={},
+                req=PresentationCreateFromAnswerRequest(answer_id=world.answer),
+            )
+    finally:
+        release_worker.set()
+    _until(parent.exists, lambda exists: not exists)
+
+
+def test_permanent_notebook_delete_without_presentation_workers_sweeps_files(world, monkeypatch):
+    runtime = world.repo._runtime
+    monkeypatch.setattr(runtime.notebook_delete, "_purge_presentations", None)
+    directory = _directory(world, "untracked")
+    directory.mkdir(parents=True)
+    (directory / "presentation.pptx").write_bytes(b"orphaned export")
+    job = runtime.notebook_delete_jobs.request(world.notebook_id, world.owner_profile.id)
+    runtime.notebook_delete.run(job["id"])
+    assert not runtime.notebook_delete_jobs.notebook_exists(world.notebook_id)
+    assert not directory.parent.exists()
+
+
+def test_offline_repo_preserves_interrupted_jobs_until_startup_recovery(world):
+    pending = {}
     for status in ("planning", "generating"):
         job_id = _start(world)
         _await(world, job_id, "outline_ready")
         path: Path = _directory(world, job_id) / "meta.json"
         meta = json.loads(path.read_text(encoding="utf-8"))
         path.write_text(json.dumps({**meta, "status": status}), encoding="utf-8")
-    world.repo._runtime.presentations.recover_on_start()
+        pending[path] = path.read_bytes()
+    revision_id = _start(world, generation_flow="direct")
+    _await(world, revision_id, "done")
+    directory = _directory(world, revision_id)
+    meta_path = directory / "meta.json"
+    build = directory / "workspace" / "builds" / "active_revision"
+    build.mkdir(parents=True)
+    marker = build / "drawing.svg"
+    marker.write_text("<svg/>", encoding="utf-8")
+    meta = json.loads(meta_path.read_bytes())
+    meta.update(status="generating", stage="revising",
+                slide_change={"id": build.name, "page": 1, "revise": True})
+    meta_path.write_text(json.dumps(meta), encoding="utf-8")
+    pending[meta_path] = meta_path.read_bytes()
+
+    offline = SQLiteRepository(get_settings())
+    try:
+        assert {file: file.read_bytes() for file in pending} == pending
+        assert marker.read_text(encoding="utf-8") == "<svg/>"
+        _recover_presentations(offline)
+    finally:
+        offline.close()
+
+    assert not build.exists()
+    revision = _get(world, revision_id)
+    assert revision["status"] == "done" and revision["download_ready"]
+    assert "服务重启" in revision["revision_notice"]
     jobs = world.client.get(world.base, headers=world.owner).json()
-    assert len(jobs) == 2
-    for job in jobs:
+    interrupted = [job for job in jobs if job["id"] != revision_id]
+    assert len(interrupted) == 2
+    for job in interrupted:
         assert job["status"] == "failed" and job["error_code"] == "interrupted"
         assert job["user_message"] == "服务重启导致演示文稿生成中断，请重新生成。"
 

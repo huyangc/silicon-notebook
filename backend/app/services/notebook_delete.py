@@ -103,6 +103,7 @@ from app.repositories.source_files import delete_source_file
 from app.services import background_jobs
 from app.services.notebook_catalog import (
     _delete_notebook_asset_dir,
+    _delete_notebook_presentations_dir,
     _delete_notebook_source_files_dir,
 )
 from app.services.notebook_delete_tables import (
@@ -358,12 +359,14 @@ class NotebookDeleteJobRunner:
         scale_build_claim_in_process: Callable[[str], bool] | None = None,
         scale_build_release_in_process: Callable[[str], None] | None = None,
         notify_async: Callable[[Callable[[], None]], None] | None = None,
+        purge_presentations: Callable[[str], None] | None = None,
     ) -> None:
         self.notebook_store = notebook_store
         self.delete_jobs = delete_jobs
         self.kg_build_jobs = kg_build_jobs
         self._kg_maintenance_running = kg_maintenance_running
         self._storage_dir = storage_dir
+        self._purge_presentations = purge_presentations
         self._analysis_artifacts = analysis_artifacts
         self._now = now
         self._new_id = new_id
@@ -654,6 +657,11 @@ class NotebookDeleteJobRunner:
                             cursor_table="", cursor_key="",
                         )
                     if phase == "files":
+                        if not self._batch_ok(job_id, lease_token, claim, residual=residual):
+                            return
+                        # Include jobs that reached phase "files" before this
+                        # cleanup was introduced.
+                        self._delete_presentations(notebook_id)
                         # §4.3 / codex #659 R14 P2: a shared "still own the
                         # job row AND the claim is still held" recheck
                         # immediately before phase 5's irreversible
@@ -1095,6 +1103,12 @@ class NotebookDeleteJobRunner:
 
     def _delete_asset_dir(self, notebook_id: str) -> None:
         _delete_notebook_asset_dir(self._storage_dir(), notebook_id)
+
+    def _delete_presentations(self, notebook_id: str) -> None:
+        if self._purge_presentations is None:
+            _delete_notebook_presentations_dir(self._storage_dir(), notebook_id)
+        else:
+            self._purge_presentations(notebook_id)
 
     def _delete_artifact_roots(
         self, job_id: str, notebook_id: str, lease_token: str, claim: Any,

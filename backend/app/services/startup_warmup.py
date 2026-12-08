@@ -438,6 +438,12 @@ def _recover_notebook_transfers(repo: object) -> None:
         logger.warning("startup: marked %d interrupted notebook transfer job(s) failed", failed)
 
 
+def _recover_presentations(repo: object) -> None:
+    presentations = getattr(getattr(repo, "_runtime", None), "presentations", None)
+    if presentations is not None:
+        presentations.recover_on_start()
+
+
 def _start_notebook_delete_sweeper(lease: object, repo: object) -> None:
     """Begin the periodic notebook-delete-job sweep in this process (batch
     3·W1 PR-3 §T-4's two drivers, run every ``NOTEBOOK_DELETE_SWEEP_
@@ -825,6 +831,7 @@ def run_startup(lease: object | None) -> object | None:
         _sweep_stale_notebook_imports(repo)
         _sweep_notebook_delete_jobs_on_start(repo)
         _recover_notebook_transfers(repo)
+        _recover_presentations(repo)
         if not _bind_repository_and_begin_warmup(lease, repo):
             # Defensive only: a valid lease cannot be detached during startup.
             # If that invariant is ever broken, do not leak the just-created

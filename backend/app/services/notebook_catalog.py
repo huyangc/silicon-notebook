@@ -132,6 +132,16 @@ def _delete_notebook_asset_dir(storage_dir: Path, notebook_id: str) -> None:
         shutil.rmtree(asset_dir, ignore_errors=True)
 
 
+def _delete_notebook_presentations_dir(storage_dir: Path, notebook_id: str) -> None:
+    """Sweep presentation artifacts when there is no presentation worker to drain."""
+    parent = Path(storage_dir).resolve() / "presentations"
+    directory = parent / notebook_id
+    if directory.parent != parent or directory.resolve() != directory:
+        raise ValueError("invalid notebook presentation directory")
+    if directory.exists():
+        shutil.rmtree(directory)
+
+
 def _delete_notebook_source_files_dir(storage_dir: Path, notebook_id: str) -> None:
     """Remove the WHOLE per-notebook uploaded-source-files directory
     (``storage_dir/notebooks/<notebook_id>/`` — the exact same formula
@@ -1025,6 +1035,7 @@ class NotebookCatalogService:
         # is always live in practice; it only reads as dead in that same
         # deliberate GC/retention test.
         self.source_ingestion: "weakref.ReferenceType | None" = None
+        self.presentation_jobs: "weakref.ReferenceType | None" = None
         self.memory_retriever = None
 
     def _paper_meta_backfilling(self, notebook_id: str) -> bool:
@@ -1121,6 +1132,12 @@ class NotebookCatalogService:
             for file_path in file_paths:
                 _delete_source_file(file_path)
             _delete_notebook_asset_dir(self._storage_dir(), notebook_id)
+            presentation_jobs = getattr(self, "presentation_jobs", None)
+            presentations = presentation_jobs() if presentation_jobs is not None else None
+            if presentations is None:
+                _delete_notebook_presentations_dir(self._storage_dir(), notebook_id)
+            else:
+                presentations.purge_notebook(notebook_id)
 
     def mark_notebook_base(self, notebook_id: str) -> None:
         """Publish as a public library. M1: raises ``NotebookHoldsMemory``

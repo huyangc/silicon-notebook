@@ -8,13 +8,14 @@ import threading
 from collections import Counter
 from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta, timezone
+from errno import ENOTEMPTY
 from hashlib import file_digest
 from inspect import signature
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, NamedTuple
 from uuid import uuid4
 
-from app.models.ask import AskEvidence
+from app.models.ask import ASK_QUESTION_MAX_CHARS, AskEvidence
 from app.models.presentations import (
     PresentationCatalogResponse,
     PresentationCreateFromAnswerRequest,
@@ -91,6 +92,11 @@ class PresentationUnavailable(Exception):
     pass
 
 
+class _ActiveJob(NamedTuple):
+    user_id: str
+    event: threading.Event
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -111,8 +117,28 @@ def _read(directory: Path) -> dict | None:
                 if not slide.get("slide_id"):
                     slide["slide_id"] = f"legacy-p{number}"
         return value
-    except (OSError, ValueError):
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
+
+
+def _prune_empty_directory(directory: Path) -> None:
+    try:
+        directory.rmdir()
+    except FileNotFoundError:
+        pass
+    except OSError as exc:
+        if exc.errno != ENOTEMPTY:
+            raise
+
+
+def _framework_retrieval_query(slide: PresentationSlideOutline) -> str:
+    items = [slide.title]
+    remaining = ASK_QUESTION_MAX_CHARS - len(slide.title)
+    for item in (*slide.key_points, slide.visual_notes):
+        if item and len(item) + 1 <= remaining:
+            items.append(item)
+            remaining -= len(item) + 1
+    return "\n".join(items)
 
 
 def _initial_slides(outline: PresentationOutline, config: PresentationStyleConfig) -> list[dict]:
@@ -200,7 +226,8 @@ class PresentationJobs:
         )
         self._lock = threading.Lock()
         self._active: Counter[str] = Counter()
-        self._cancellations: dict[str, threading.Event] = {}
+        self._cancellations: dict[Path, _ActiveJob] = {}
+        self._purging_notebooks: set[str] = set()
         self._closed = False
 
     def _notebook_options(self, method, directory: Path, initial: dict, event: threading.Event, record_materials,
@@ -235,6 +262,8 @@ class PresentationJobs:
         return directory
 
     def _owned(self, notebook_id: str, presentation_id: str, user_id: str) -> tuple[Path, dict]:
+        if notebook_id in self._purging_notebooks:
+            raise PresentationNotFound
         directory = self._directory(notebook_id, presentation_id)
         meta = _read(directory) if not (directory / "meta.json").is_symlink() else None
         if (meta is None or meta.get("notebook_id") != notebook_id or meta.get("id") != presentation_id
@@ -253,8 +282,8 @@ class PresentationJobs:
                 if meta is None:
                     continue
                 if meta.get("deleted"):
-                    shutil.rmtree(directory)
-                elif meta.get("status") in _ACTIVE and meta.get("id") not in self._cancellations:
+                    self._discard_deleted_job(directory)
+                elif meta.get("status") in _ACTIVE and directory not in self._cancellations:
                     if build_id := meta.get("framework_change"):
                         shutil.rmtree(directory / "workspace" / "builds" / build_id, ignore_errors=True)
                         self._update(directory, meta, **self._framework_done(
@@ -274,11 +303,49 @@ class PresentationJobs:
         for user_id in changed_users:
             publish_snapshot(user_id)
 
+    @staticmethod
+    def _discard_deleted_job(directory: Path) -> None:
+        if directory.exists():
+            shutil.rmtree(directory)
+        _prune_empty_directory(directory.parent)
+
+    def _is_deleted(self, directory: Path, meta: dict | None) -> bool:
+        return directory.parent.name in self._purging_notebooks or bool(meta and meta.get("deleted"))
+
+    def purge_notebook(self, notebook_id: str) -> None:
+        changed_users = set()
+        try:
+            with self._lock:
+                parent = self._directory(notebook_id, "_").parent
+                self._purging_notebooks.add(notebook_id)
+                for directory, job in self._cancellations.items():
+                    if directory.parent == parent:
+                        job.event.set()
+                        changed_users.add(job.user_id)
+                if not parent.exists():
+                    return
+                for directory in parent.iterdir():
+                    if directory.is_symlink() or not directory.is_dir():
+                        directory.unlink()
+                        continue
+                    meta = _read(directory) if not (directory / "meta.json").is_symlink() else None
+                    if meta and meta.get("user_id"):
+                        changed_users.add(meta["user_id"])
+                    if directory in self._cancellations:
+                        if meta and not meta.get("deleted"):
+                            self._update(directory, meta, deleted=True)
+                    else:
+                        shutil.rmtree(directory)
+                _prune_empty_directory(parent)
+        finally:
+            for user_id in changed_users:
+                publish_snapshot(user_id)
+
     def close(self) -> None:
         with self._lock:
             self._closed = True
-            for event in self._cancellations.values():
-                event.set()
+            for job in self._cancellations.values():
+                job.event.set()
 
     def _llm_ready(self, *workloads: str) -> bool:
         if workloads and isinstance(self._engine, HarnessPptEngine):
@@ -312,14 +379,13 @@ class PresentationJobs:
 
     def _launch(self, directory: Path, meta: dict, source: dict | None = None) -> PresentationDetail:
         user_id = meta["user_id"]
-        job_id = meta["id"]
         event = threading.Event()
         self._active[user_id] += 1
-        self._cancellations[job_id] = event
+        self._cancellations[directory] = _ActiveJob(user_id, event)
         try:
             background_jobs.submit(self._run, directory, meta, event, source, name="presentation_generation")
         except Exception:
-            self._release(user_id, job_id)
+            self._release(user_id, directory)
             self._update(
                 directory, meta, status="failed", stage="failed", error_code="not_started",
                 user_message="未能启动演示文稿生成，请稍后重试。",
@@ -327,8 +393,8 @@ class PresentationJobs:
             )
         return PresentationDetail.model_validate(meta)
 
-    def _release(self, user_id: str, job_id: str) -> None:
-        del self._cancellations[job_id]
+    def _release(self, user_id: str, directory: Path) -> None:
+        del self._cancellations[directory]
         self._active[user_id] -= 1
         if not self._active[user_id]:
             del self._active[user_id]
@@ -350,6 +416,8 @@ class PresentationJobs:
             ],
         )
         with self._lock:
+            if notebook_id in self._purging_notebooks:
+                raise PresentationNotFound
             self._check_capacity(user_id, OUTLINE_WORKLOAD, SVG_WORKLOAD)
             presentation_id = f"ppt-{uuid4().hex}"
             directory = self._directory(notebook_id, presentation_id)
@@ -453,7 +521,7 @@ class PresentationJobs:
     def retry(self, notebook_id: str, presentation_id: str, user_id: str) -> PresentationDetail:
         with self._lock:
             directory, meta = self._owned(notebook_id, presentation_id, user_id)
-            if meta["status"] not in {"failed", "cancelled"} or presentation_id in self._cancellations:
+            if meta["status"] not in {"failed", "cancelled"} or directory in self._cancellations:
                 raise PresentationConflict("cannot_retry")
             self._check_capacity(user_id, OUTLINE_WORKLOAD, SVG_WORKLOAD)
 
@@ -557,7 +625,7 @@ class PresentationJobs:
             )
             event = threading.Event()
             self._active[user_id] += 1
-            self._cancellations[presentation_id] = event
+            self._cancellations[directory] = _ActiveJob(user_id, event)
             try:
                 background_jobs.submit(
                     self._run_framework_change, directory, running, event, original,
@@ -566,7 +634,7 @@ class PresentationJobs:
                     name="presentation_framework_revision",
                 )
             except Exception:
-                self._release(user_id, presentation_id)
+                self._release(user_id, directory)
                 self._update(directory, running, **self._framework_done(
                     initial, "未能启动本次框架调整，已保留原演示文稿，请重试。",
                 ))
@@ -594,7 +662,7 @@ class PresentationJobs:
                 if self._evidence_retriever is None:
                     raise PresentationUnavailable
                 evidence = self._evidence_retriever(
-                    initial["notebook_id"], "\n".join([slide.title, *slide.key_points, slide.visual_notes]),
+                    initial["notebook_id"], _framework_retrieval_query(slide),
                     user_id=initial["user_id"], cancel_event=event,
                 )
                 extras[slide.slide_id] = _supplement_citations(evidence, initial["notebook_id"], [])
@@ -703,8 +771,11 @@ class PresentationJobs:
         with self._lock:
             try:
                 meta = _read(directory)
-                if meta is None or meta.get("deleted"):
-                    shutil.rmtree(build if meta is None else directory, ignore_errors=True)
+                if self._is_deleted(directory, meta):
+                    self._discard_deleted_job(directory)
+                    return
+                if meta is None:
+                    shutil.rmtree(build, ignore_errors=True)
                     return
                 if event.is_set():
                     notice = _FRAMEWORK_CANCELLED
@@ -722,7 +793,7 @@ class PresentationJobs:
                         shutil.rmtree(self._history_dir(workspace, int(key)), ignore_errors=True)
                     self._discard_previous_project(directory, meta)
             finally:
-                self._release(user_id, initial["id"])
+                self._release(user_id, directory)
         publish_snapshot(user_id)
 
     @staticmethod
@@ -744,9 +815,9 @@ class PresentationJobs:
     def cancel(self, notebook_id: str, presentation_id: str, user_id: str) -> PresentationDetail:
         with self._lock:
             directory, meta = self._owned(notebook_id, presentation_id, user_id)
-            event = self._cancellations.get(presentation_id)
-            if event is not None:
-                event.set()
+            job = self._cancellations.get(directory)
+            if job is not None:
+                job.event.set()
                 # The worker persists and publishes the transition to cancelled.
                 return PresentationDetail.model_validate(meta)
             if meta["status"] != "outline_ready":
@@ -785,7 +856,7 @@ class PresentationJobs:
         )
         event = threading.Event()
         self._active[meta["user_id"]] += 1
-        self._cancellations[meta["id"]] = event
+        self._cancellations[directory] = _ActiveJob(meta["user_id"], event)
         return event
 
     def revise_slide(
@@ -800,7 +871,7 @@ class PresentationJobs:
                     self._run_slide_change, directory, meta, event, req, name="presentation_slide_revision",
                 )
             except Exception:
-                self._release(user_id, presentation_id)
+                self._release(user_id, directory)
                 self._update(directory, meta, **self._slide_done(
                     meta, "未能启动本次单页修改，已保留原幻灯片，请重试。",
                 ))
@@ -936,10 +1007,10 @@ class PresentationJobs:
         with self._lock:
             try:
                 meta = _read(directory)
-                if meta is None:
+                if self._is_deleted(directory, meta):
+                    self._discard_deleted_job(directory)
                     raise PresentationNotFound
-                if meta.get("deleted"):
-                    shutil.rmtree(directory, ignore_errors=True)
+                if meta is None:
                     raise PresentationNotFound
                 if event.is_set():
                     notice = _REVISION_CANCELLED
@@ -963,7 +1034,7 @@ class PresentationJobs:
                     self._discard_previous_project(directory, initial)
                 detail = PresentationDetail.model_validate(meta)
             finally:
-                self._release(user_id, initial["id"])
+                self._release(user_id, directory)
         publish_snapshot(user_id)
         if notice and req is None:
             raise PresentationConflict("revert_failed")
@@ -972,14 +1043,14 @@ class PresentationJobs:
     def delete(self, notebook_id: str, presentation_id: str, user_id: str) -> None:
         with self._lock:
             directory, meta = self._owned(notebook_id, presentation_id, user_id)
-            event = self._cancellations.get(presentation_id)
-            if event is None:
+            job = self._cancellations.get(directory)
+            if job is None:
                 shutil.rmtree(directory)
             else:
                 # The worker may still be writing. Hide the job immediately,
                 # then reap its directory after the worker leaves the toolchain.
                 self._update(directory, meta, deleted=True)
-                event.set()
+                job.event.set()
         publish_snapshot(user_id)
 
     @staticmethod
@@ -1069,8 +1140,8 @@ class PresentationJobs:
             with self._lock:
                 try:
                     meta = _read(directory)
-                    if meta is not None and meta.get("deleted"):
-                        shutil.rmtree(directory)
+                    if self._is_deleted(directory, meta):
+                        self._discard_deleted_job(directory)
                     elif meta is not None and event.is_set():
                         self._update(directory, meta, status="cancelled", stage="cancelled",
                                      slides=[], preview_paths={}, preview_hashes={})
@@ -1083,7 +1154,7 @@ class PresentationJobs:
                 except OSError:
                     _logger.error("presentation_state_write_failed")
                 finally:
-                    self._release(initial["user_id"], initial["id"])
+                    self._release(initial["user_id"], directory)
             if changed:
                 publish_snapshot(initial["user_id"])
 

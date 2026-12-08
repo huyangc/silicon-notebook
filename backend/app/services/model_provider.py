@@ -13,7 +13,7 @@ from concurrent.futures import wait as wait_futures
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
-from typing import Any, Callable, Literal
+from typing import Any, Callable, Literal, TypeVar
 
 from app.core.config import Settings
 from app.core.model_context import ModelContextExceeded, is_context_error, service_context_budget
@@ -79,6 +79,7 @@ from app.services.rerank_client import RerankClient
 _WORKER_ENVIRONMENT_VARIABLES = ("WEB_CONCURRENCY", "UVICORN_WORKERS")
 _MODEL_CONFIG_RELOAD_INTERVAL_SECONDS = 1.0
 logger = logging.getLogger("silicon_notebook.model_provider")
+T = TypeVar("T")
 
 # Deep Report joins Ask: a repair restores delimiters only (the token
 # sequence the model wrote must survive it, see ``model_json``), so a long
@@ -1552,6 +1553,34 @@ class RuntimeModelProvider:
                 )
                 return future
             return runtime.scheduler.submit(context=context, invoke=invoke)
+
+    def run_scheduled_workload(
+        self,
+        workload_id: str,
+        invoke: Callable[[ModelServiceDefinition], T],
+        *,
+        cancel_event: threading.Event | None = None,
+    ) -> T:
+        """Run a chat workload whose client is owned by the caller."""
+        workload = self._workload(workload_id, "chat")
+        with self._lock:
+            if self._closing or self._closed:
+                raise ModelServiceUnavailable()
+            runtime = self._runtime_for_workload(workload)
+        if runtime is None:
+            raise ModelServiceUnavailable()
+        adapter = _ScheduledAdapter(self, workload, pinned_runtime=runtime)
+        call = adapter._submit(
+            runtime, lambda: invoke(runtime.service), cancel_event=cancel_event, observe=False,
+        )
+        try:
+            return call.future.result()
+        except CancelledError:
+            if call.context.cancel_event is not None and call.context.cancel_event.is_set():
+                raise AskCancelled() from None
+            if not call.future.cancelled():
+                raise
+            raise ModelServiceUnavailable(support_id=call.context.support_id) from None
 
     def chat(self, workload_id: str):
         workload = self._workload(workload_id, "chat")
