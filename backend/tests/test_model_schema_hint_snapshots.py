@@ -141,6 +141,12 @@ _LITERAL_HINTS: tuple[tuple[str, str, str | None, tuple[str, ...]], ...] = (
      'model_response_35de5b90eb8853f6', ('summary',)),
     ('services/spreadsheet_analysis.py', '{"targets":[{"source_id":"id","sheet":"name","operation":"profile","aggregation":"count","measure":"","group_by":"","sort_by":"","order":"desc","filters":[],"columns":[]}]}',
      'model_response_b7bfb7e6fff1ba84', ('targets',)),
+    ('services/presentations/engine.py', '{"svg":""}',
+     'model_response_b1c63abd9f065870', ('svg',)),
+    ('services/presentations/engine.py', '{"title":"","subtitle":"","palette":{"background":"","surface":"",'
+     '"primary":"","accent":"","text":"","muted":""},"slides":[{"page_number":1,"role":"cover","title":"",'
+     '"key_points":[""],"visual_notes":"","image_refs":[""],"speaker_notes":""}]}',
+     'model_response_cac2e07fd094f67f', ('palette', 'slides', 'subtitle', 'title')),
 )
 
 _BUILT_HINTS: tuple[tuple[str, str, str | None, tuple[str, ...]], ...] = (

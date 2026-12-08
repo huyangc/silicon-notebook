@@ -130,6 +130,15 @@ ROUTE_LEVELS: dict[tuple[str, str], RouteLevel] = {
     ("PATCH", _NB + "/reports/{report_id}/outline"): _OWN_REPORT,
     ("POST", _NB + "/reports/{report_id}/share"): _OWN_REPORT,
     ("DELETE", _NB + "/reports/{report_id}/share"): _OWN_REPORT,
+    # ---------------------------------------------------------- presentations
+    ("POST", _NB + "/presentations/from-answer"): ReaderOnly("本人演示文稿:校验回答与创建者归属"),
+    ("POST", _NB + "/presentations/{presentation_id}/confirm-outline"): ReaderOnly("本人演示文稿:行级 created_by"),
+    ("POST", _NB + "/presentations/{presentation_id}/framework"): ReaderOnly("本人演示文稿:行级 created_by"),
+    ("POST", _NB + "/presentations/{presentation_id}/cancel"): ReaderOnly("本人演示文稿:行级 created_by"),
+    ("POST", _NB + "/presentations/{presentation_id}/retry"): ReaderOnly("本人演示文稿:行级 created_by"),
+    ("POST", _NB + "/presentations/{presentation_id}/slides/{page_number}/revise"): ReaderOnly("本人演示文稿:行级 created_by"),
+    ("POST", _NB + "/presentations/{presentation_id}/slides/{page_number}/revert"): ReaderOnly("本人演示文稿:行级 created_by"),
+    ("DELETE", _NB + "/presentations/{presentation_id}"): ReaderOnly("本人演示文稿:行级 created_by"),
     # ----------------------------------------------------------------- memory
     ("POST", _NB + "/answer-memory-links"): _OWN_MEMORY,
     ("POST", _NB + "/memories/from-answer"): _OWN_MEMORY,

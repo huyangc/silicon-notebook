@@ -19,6 +19,7 @@ from app.api.notebook_collaborator_routes import router as notebook_collaborator
 from app.api.notebook_routes import router as notebook_router
 from app.api.notebook_transfer_routes import download_router as notebook_transfer_download_router
 from app.api.notebook_transfer_routes import router as notebook_transfer_router
+from app.api.presentation_routes import router as presentation_router
 from app.api.public_share_import_routes import router as public_share_import_router
 from app.api.report_routes import router as report_router
 from app.api.source_routes import router as source_router
@@ -47,6 +48,7 @@ DOMAIN_ROUTERS = (
     notebook_transfer_router,
     notebook_collaborator_router,
     collab_router,
+    presentation_router,
 )
 EXPECTED_COMPOSITION_NAMES = (
     "memory_router",
@@ -81,6 +83,7 @@ EXPECTED_COMPOSITION_NAMES = (
     # 点名共享(分享编辑 P1),同上:接在末尾只是延续写法。
     "notebook_collaborator_router",
     "collab_router",
+    "presentation_router",
 )
 
 

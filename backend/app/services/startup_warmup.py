@@ -795,6 +795,16 @@ def run_startup(lease: object | None) -> object | None:
             group_repository_factory().ensure_default_public_group(
                 name=default_public_group
             )
+        ppt_allowed_group_name = getattr(getattr(repo, "settings", None), "ppt_allowed_group_name", "").strip()
+        groups_store = getattr(getattr(repo, "_runtime", None), "groups", None)
+        if ppt_allowed_group_name and groups_store is not None:
+            from app.api.deps import PRESENTATION_ACCESS_GROUP_KEY
+
+            groups_store.ensure_feature_group(
+                setting_key=PRESENTATION_ACCESS_GROUP_KEY,
+                name=ppt_allowed_group_name,
+                description="可使用演示文稿功能的权限群组，由系统管理员维护成员。",
+            )
         # Server startup is the only owner allowed to settle rows left in an
         # in-progress state by the previous process. Offline CLIs must not make
         # this claim while a live backend may still own those jobs.

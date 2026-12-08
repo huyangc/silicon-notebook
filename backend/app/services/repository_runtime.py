@@ -119,6 +119,7 @@ from app.services.ask_service import AskService
 from app.services.report_followup import ReportFollowupReaders
 from app.services.notebook_scale import CopyStatsMemo, NotebookScaleProfile
 from app.services.pending_actions_service import PendingActionsService
+from app.services.presentations.access import has_presentation_group_membership
 from app.services.parser_chain_execution import BuiltinParserChainHost
 
 _log = logging.getLogger("silicon_notebook.repository_runtime")
@@ -1197,7 +1198,7 @@ class RepositoryRuntime:
         self.pending_actions_service = knowledge.pending_actions_service
         # wire_knowledge_lifecycle finishes deletion (kg_maintenance/kg_conflict_jobs first).
         self.notebook_delete = None
-        self.notebook_import = self.notebook_transfers = None  # wire_sharing: .snbk importer, web transfer jobs
+        self.notebook_import = self.notebook_transfers = self.presentations = None  # wire_sharing
         retrieval = _build_retrieval_domain(foundation)
         self.retrieval_snapshots = retrieval.retrieval_snapshots
         self.memory_service = retrieval.memory_service
@@ -1650,6 +1651,8 @@ class RepositoryRuntime:
             self._global_ask.close()
         if self.notebook_transfers is not None:
             self.notebook_transfers.close()
+        if self.presentations is not None:
+            self.presentations.close()
         self.models.close()
         self.database.close()
 
@@ -2309,6 +2312,12 @@ class RepositoryRuntime:
             source_ingestion=self.source_ingestion,
             now=self.seams.now,
             transfers=self.notebook_transfers,
+            presentations=self.presentations,
+            readable_notebook_names=self.sharing_store.readable_notebook_names,
+            can_use_presentations=lambda user_id: (
+                not self.settings.ppt_allowed_group_name.strip()
+                or has_presentation_group_membership(self.groups, user_id)
+            ),
         )
 
     def wire_knowledge_lifecycle(
@@ -2609,6 +2618,30 @@ class RepositoryRuntime:
         step, late-bound like ``schedule_projection``."""
         self.sharing_store.bind_insert_row(insert_row)
         self._wire_notebook_import(storage_dir=storage_dir, project_table=project_table)
+        from app.models.ask import AskRequest
+        from app.services.presentations.engine import PptGenerationEngine
+        from app.services.presentations.harness_engine import HarnessPptEngine, harness_sdk_available
+        from app.services.presentations.jobs import PresentationJobs
+
+        mode = self.settings.ppt_engine_mode
+        engine_type = (
+            HarnessPptEngine if mode == "harness" or (mode == "auto" and harness_sdk_available())
+            else PptGenerationEngine
+        )
+
+        def retrieve_evidence(notebook_id, query, *, user_id, cancel_event):
+            return self.ask_service().ask_evidence(
+                notebook_id, AskRequest(question=query, mode="chunk", output="evidence"),
+                user_id=user_id, cancel_event=cancel_event,
+            )
+
+        self.presentations = PresentationJobs(
+            settings=self.settings, storage_dir=storage_dir, models=self.models,
+            source_files=self.source_files, ask_state=self.ask_state, sources=self.source_store,
+            asset_reader=self.knowhow_store.get_notebook_asset, engine_type=engine_type,
+            evidence_retriever=retrieve_evidence,
+        )
+        self.presentations.recover_on_start()
         self.notebook_copies = NotebookCopyService(
             store=self.sharing_store,
             catalog=self.catalog,

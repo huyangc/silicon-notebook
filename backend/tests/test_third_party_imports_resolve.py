@@ -45,6 +45,14 @@ RUNTIME_LOCKED = frozenset(lockfiles.parse_lock(ROOT / "backend" / "requirements
 ANY_LOCKED = RUNTIME_LOCKED | frozenset(
     lockfiles.parse_lock(ROOT / "backend" / "requirements-dev.txt")
 )
+# The Harness worker loads the deployer's optional SDK. Auto mode falls back
+# to the locked legacy engine when it is absent.
+OPTIONAL_RUNTIME_IMPORTS = {
+    "deepseek_harness": (
+        "deepseek-harness-sdk",
+        "backend/app/services/presentations/harness_worker.py",
+    ),
+}
 
 
 @dataclass
@@ -81,9 +89,8 @@ def _third_party_imports(root: Path) -> dict[str, ImportUse]:
     ``try: ... except ImportError:`` are all held to the same rule: they must
     import in the locked environment and their distribution must be locked.
     An optional import exists precisely so a missing package degrades quietly,
-    which is the failure this scan is for. There is no allowlist today; should
-    a dependency ever be optional on purpose, add an explicit allowlist here
-    with the reason per entry rather than weakening the scan.
+    which is the failure this scan is for. Intentionally optional integrations
+    must have an explicit, file-scoped entry in OPTIONAL_RUNTIME_IMPORTS.
     """
     skip = frozenset(sys.stdlib_module_names) | _first_party(root)
     uses: dict[str, ImportUse] = {}
@@ -160,6 +167,11 @@ def test_backend_third_party_imports_resolve_to_the_runtime_lock() -> None:
     # The scan must see the fail-open lazy imports it exists for.
     assert {"pymupdf4llm", "mammoth", "docx", "pptx", "pypdf", "xlrd", "igraph", "hnswlib"} <= set(uses)
     assert "to_markdown" in uses["pymupdf4llm"].attributes
+    for module, (distribution, path) in OPTIONAL_RUNTIME_IMPORTS.items():
+        entry = uses.pop(module)
+        assert entry.files == {path}
+        if importlib.util.find_spec(module) is not None:
+            assert _problems({module: entry}, RUNTIME_LOCKED | {distribution}) == []
     assert _problems(uses, RUNTIME_LOCKED) == []
 
 

@@ -201,6 +201,9 @@ DISPLAY_FIELD_CALLS = {
     "IndexingPipelineOption": ("label", "description"),
     "LinkedReportReceipt": ("reason",),
     "ReportLinkCheck": ("reason",),
+    "_PresentationToolActivity": ("message",),
+    "_emit_notebook_activity": ("message",),
+    "progress": ("message",),
 }
 DISPLAY_FIELD_METHODS = {
     # 接收者属性链的末段 → (方法名 → 上屏的 kwarg)
@@ -222,6 +225,9 @@ DISPLAY_FIELD_ANCHOR_MODULES = (
     ROOT / "backend" / "app" / "repositories" / "sqlite" / "migrations.py",
     ROOT / "backend" / "app" / "repositories" / "postgres" / "maintenance.py",
     ROOT / "backend" / "app" / "services" / "report_followup.py",
+    ROOT / "backend" / "app" / "services" / "presentations" / "harness_engine.py",
+    ROOT / "backend" / "app" / "services" / "presentations" / "harness_worker.py",
+    ROOT / "backend" / "app" / "services" / "presentations" / "notebook_bridge.py",
 )
 # SQL 字面量里写进作业表的展示文案。只认 `error_message='…'` 这种直接写死的值;
 # 占位符(`error_message=?` / `%s`)的值来自调用方,由上面的调用形状覆盖。

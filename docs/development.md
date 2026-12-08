@@ -813,10 +813,12 @@ installed from the locks, and under `CI=true` it also asserts that it read every
 locked package. `backend/tests/test_third_party_imports_resolve.py`
 imports every third-party module `backend/app` and `scripts/` import, including
 the lazy, fail-open ones inside functions and the ones under `TYPE_CHECKING` or
-`try`/`except ImportError` (no allowlist; sibling `scripts/` modules count as
-first-party), checks every imported name and every
-attribute read on a lazily imported module, and requires the providing
-distribution to be locked; `test_parsers_pdf_python.py` converts a real PDF with
+`try`/`except ImportError` (sibling `scripts/` modules count as first-party),
+checks every imported name and every attribute read on a lazily imported
+module, and requires the providing distribution to be locked. Explicit
+optional entries are scoped to their integration files and still have their
+symbols and providers checked when installed. The Harness SDK is optional in
+the presentation worker. `test_parsers_pdf_python.py` converts a real PDF with
 the installed pymupdf4llm. Together they keep an upgrade from locking a broken
 release that a fail-open fallback would hide.
 

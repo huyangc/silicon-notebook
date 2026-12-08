@@ -814,6 +814,41 @@ existing user's email or display name. They remain supported for initialization 
 are omitted from the common starter. `SILICON_NOTEBOOK_ENV` still selects the runtime
 environment; administrator authentication is configured separately.
 
+### Presentation generation
+
+`PPT_ALLOWED_GROUP_NAME` defaults to `演示文稿权限组`. At startup the service
+seeds a private domain group and assigns the earliest system administrator as
+its owner. That administrator can manage members in 「群组」. Access follows the
+seeded group ID after a rename. Deleting the group closes access. An empty
+`PPT_ALLOWED_GROUP_NAME` allows every signed-in account to use presentations.
+
+Set `PPT_MASTER_SKILL_DIR` to a trusted local installation of the `ppt-master`
+skill. The default points to the development checkout. Set it to an empty
+string to disable generation. `PPT_MASTER_PYTHON_BIN` selects the toolchain's
+Python interpreter and defaults to the server's interpreter when empty. Install
+any toolchain dependencies in that interpreter's environment. The service runs
+the tools in each job workspace.
+Install the optional SDK in the backend Python environment with
+`pip install deepseek-harness-sdk`. `PPT_ENGINE_MODE=auto` uses DeepSeek Harness
+when the SDK is importable and falls back to the legacy engine otherwise.
+`PPT_ENGINE_MODE=harness` requires the SDK. `PPT_ENGINE_MODE=legacy` selects the
+legacy engine explicitly.
+
+Harness uses the endpoint, API key and model assigned to `report_section` in
+`model-services.toml`. `PPT_HARNESS_MODEL` optionally overrides the model name.
+`PPT_HARNESS_TIMEOUT_SECONDS` bounds each Harness run and defaults to 1,200 seconds. Each run loads the local
+`ppt-master` Skill from an isolated worker with an allowlisted environment.
+
+The legacy engine requires both `report_outline` and `report_section`. Its repair
+budget and requested output budgets are configured through
+`PPT_MASTER_MAX_REPAIR_ROUNDS`, `PPT_MASTER_PLAN_MAX_TOKENS` and
+`PPT_MASTER_SVG_MAX_TOKENS`. The assigned model service caps each request at its
+configured capacity. In legacy mode, style compaction on newly drawn slides
+continues as a best-effort step when the script is installed.
+`PPT_MASTER_CLI_TIMEOUT_SECONDS` and `PPT_MASTER_MAX_SLIDES` configure the
+deterministic tool timeout and the slide cap for both engines. See the
+[presentation API limits](./product-and-api.md#editable-presentations-from-an-answer).
+
 ### System model services, scheduling, and diagnostics
 
 Model endpoints, protocols, models, workload bindings, and service capacity are

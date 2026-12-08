@@ -27,6 +27,7 @@ from app.core.llm import (
 from app.core.llm_logging import (
     current_interaction_support_id,
     interaction_support_scope,
+    model_interaction_is_private,
 )
 from app.core.model_json import (
     ModelJsonRepairError,
@@ -735,7 +736,7 @@ class ScheduledJsonChatClient(_ScheduledAdapter):
                 if repair_mode == "shadow":
                     rejection_reason = "repairable_shadow"
                     raise MalformedModelResponse(reason=rejection_reason)
-            if shape.deviations:
+            if shape.deviations and not model_interaction_is_private():
                 # Field-level drift is absorbed or delivered to the consumer
                 # and logged here — the one place every workload passes
                 # through — so a prompt whose example no longer matches what
@@ -752,7 +753,7 @@ class ScheduledJsonChatClient(_ScheduledAdapter):
         try:
             return self._resolve(call)
         except ModelInvocationError:
-            if rejection_reason:
+            if rejection_reason and not model_interaction_is_private():
                 self._provider._record_malformed_response(
                     context=call.context,
                     workload_label=self._workload.display_label,

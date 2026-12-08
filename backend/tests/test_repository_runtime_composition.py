@@ -114,6 +114,7 @@ RUNTIME_ATTRIBUTES = [
     "paper_extraction",
     "parser_provider_chain",
     "pending_actions_service",
+    "presentations",
     "queries",
     "question_suggestions",
     "reflect_actions",

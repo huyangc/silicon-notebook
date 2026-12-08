@@ -23,6 +23,7 @@ export type RootModalSlot =
   | "memory-suggestion-adopt"
   | "catalog-review"
   | "conversation-share"
+  | "presentation"
   | "public-share-save"
   | "analytics"
   | "kg-schema"
@@ -151,6 +152,7 @@ export const ROOT_MODAL_POLICIES: Readonly<Record<RootModalSlot, ModalPolicy>> =
   "memory-suggestion-adopt": { ownerKinds: ["actor"], conflictGroup: "primary", layer: 60, backdrop: false, escape: false, workspaceSensitive: true },
   "catalog-review": { ownerKinds: ["source"], conflictGroup: "primary", layer: 80, backdrop: true, escape: false },
   "conversation-share": { ownerKinds: ["workspace"], conflictGroup: "primary", layer: 60, backdrop: false, escape: false },
+  presentation: { ownerKinds: ["workspace"], conflictGroup: "primary", layer: 60, backdrop: true, escape: true },
   analytics: { ownerKinds: ["workspace"], conflictGroup: "primary", layer: 60, backdrop: true, escape: false },
   "kg-schema": { ownerKinds: ["workspace"], conflictGroup: "primary", layer: 60, backdrop: true, escape: false },
   "kg-analysis": { ownerKinds: ["workspace"], conflictGroup: "primary", layer: 60, backdrop: true, escape: false },

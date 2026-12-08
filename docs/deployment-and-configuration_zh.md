@@ -658,6 +658,31 @@ Python 环境并自检，失败不联网回退、不改旧环境。配置不自�
 `ON CONFLICT DO NOTHING`；修改这两个变量不会更新已有用户的邮箱或显示名。初始化时仍可覆盖，
 常用示例不再列出。`SILICON_NOTEBOOK_ENV` 仍用于选择运行环境；管理员认证使用独立配置。
 
+### 演示文稿生成
+
+`PPT_ALLOWED_GROUP_NAME` 默认为 `演示文稿权限组`。服务启动时播种非公开的领域群组，
+由最早的系统管理员担任所有者，并在「群组」中维护成员。权限按播种群组的标识判定，
+群组更名后继续生效，删除后关闭访问。将 `PPT_ALLOWED_GROUP_NAME` 设为空串可对所有已登录账号开放。
+
+将 `PPT_MASTER_SKILL_DIR` 指向本机可信的 `ppt-master` 工具目录。默认值指向开发环境的
+检出路径，设为空串可停用生成。`PPT_MASTER_PYTHON_BIN` 选择工具链的 Python 解释器，空串
+时使用服务进程的解释器。工具链依赖应安装到该解释器的环境中。服务在各自的作业工作区
+运行工具。
+在后端 Python 环境中运行 `pip install deepseek-harness-sdk` 可安装可选的 SDK。
+`PPT_ENGINE_MODE=auto` 在可以导入 SDK 时使用 DeepSeek Harness，否则回退到原有引擎。
+`PPT_ENGINE_MODE=harness` 要求安装 SDK。`PPT_ENGINE_MODE=legacy` 强制使用原有引擎。
+
+Harness 使用 `model-services.toml` 中分配给 `report_section` 的服务地址、密钥和模型。
+`PPT_HARNESS_MODEL` 可覆盖模型名。`PPT_HARNESS_TIMEOUT_SECONDS` 限制每次 Harness 运行时间，默认 1,200 秒。
+每次运行都在仅接收允许环境变量的独立进程中加载本机的 `ppt-master` Skill。
+
+原有引擎同时需要 `report_outline` 和 `report_section`。`PPT_MASTER_MAX_REPAIR_ROUNDS`、
+`PPT_MASTER_PLAN_MAX_TOKENS` 和 `PPT_MASTER_SVG_MAX_TOKENS` 分别设置修复轮数、
+大纲规划和单页绘制请求的输出预算。实际预算受所分配模型服务的容量限制。
+在原有引擎中，样式压缩工具可用时会对当轮重绘页执行压缩，工具缺失或执行失败时继续生成。
+两个引擎的确定性工具超时和页数上限分别由 `PPT_MASTER_CLI_TIMEOUT_SECONDS` 和
+`PPT_MASTER_MAX_SLIDES` 设置。详见[演示文稿 API 限制](./product-and-api_zh.md#从问答回答生成可编辑演示文稿)。
+
 ### 系统模型服务、调度与诊断
 
 模型 endpoint、协议、模型名、工作负载绑定与服务容量都由部署者统一管理，不再由用户配置。

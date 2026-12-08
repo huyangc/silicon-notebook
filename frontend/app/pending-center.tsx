@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode, type Ref } fr
 import { Bell } from "lucide-react";
 import { performApiRequest } from "./api-client.ts";
 import { getToken } from "./auth";
-import { itemSig, currentSigs, doneMessage, isAccessChangeEvent, pruneSigs, pendingView, askElapsedLabel, pendingItemOrigin, transferLabel } from "./pending-actions";
+import { itemSig, currentSigs, doneMessage, isAccessChangeEvent, pruneSigs, pendingView, askElapsedLabel, pendingItemOrigin, presentationLabel, transferLabel } from "./pending-actions";
 import { bellDeletionHint, bellDeletionLabel } from "./notebook-deletion-copy.ts";
 import { TransferBellActions } from "./notebook-transfer-panel.tsx";
 
@@ -22,7 +22,7 @@ const saveSigs = (key: string, v: string[]) => {
 
 export type PendingItem = {
   type:
-    | "report_outline" | "governance" | "index" | "paper_meta" | "share_request" | "ask"
+    | "report_outline" | "governance" | "index" | "paper_meta" | "share_request" | "ask" | "presentation"
     | "notebook_pending_delete" | "notebook_transfer";
   // notebook_transfer:网页导出/导入笔记本的作业(job_id、state、kind、phase)。行内只给
   // 两种动作:完成的导出「下载」、已经发布的导入「打开笔记本」(TransferBellActions);
@@ -44,6 +44,10 @@ export type PendingItem = {
   group_name?: string;  // share_request:群组名(行标签)
   subtype?: "merge" | "edge" | "promotion";
   report_id?: string;
+  presentation_id?: string;
+  answer_id?: string;
+  stage?: string;
+  user_message?: string;
   // ask:后端只带回 job/会话两个 id + 问题摘要(不是全文)+ 提交时刻。点击靠
   // conversation_id 打开会话,接回逻辑由会话详情自己承担,铃铛不碰 job 流。
   job_id?: string;
@@ -55,7 +59,7 @@ export type PendingItem = {
   title?: string;
   count?: number;
   state?: string;
-  // index 是 %，paper_meta 是 {done,total};notebook_transfer 是 {bytes} / {rows,rows_total},铃铛不读它。
+  // index 是 %，paper_meta 和 presentation 是 {done,total};notebook_transfer 是 {bytes} / {rows,rows_total}。
   progress?: number | { done: number; total: number } | Record<string, number>;
   _key?: string;  // 客户端 done 项用
 };
@@ -307,6 +311,7 @@ export function PendingBell(props: {
     // 离开页面后回来找「我刚才那个问题跑到哪了」,是打开铃铛最常见的动机。
     { key: "ask", label: "进行中的提问", items: view.visibleItems.filter((i) => i.type === "ask") },
     { key: "report_outline", label: "深度报告待确认", items: view.visibleItems.filter((i) => i.type === "report_outline") },
+    { key: "presentation", label: "演示文稿", items: view.visibleItems.filter((i) => i.type === "presentation") },
     { key: "share_request", label: "共享申请", items: view.visibleItems.filter((i) => i.type === "share_request") },
     { key: "governance", label: "治理待办", items: view.visibleItems.filter((i) => i.type === "governance") },
     { key: "index", label: "索引状态", items: view.visibleItems.filter((i) => i.type === "index") },
@@ -319,6 +324,7 @@ export function PendingBell(props: {
       return bellDeletionLabel(it.notebook_name ?? "", it.delete_after ?? "");
     }
     if (it.type === "report_outline") return `深度报告《${it.title}》`;
+    if (it.type === "presentation") return it.title || "演示文稿";
     if (it.type === "ask") {
       // 库名已由 pending-row-nb 单独呈现,这里不再重复(与报告条目同一处理)。
       // title 是后端截断过的问题摘要;摘要为空(理论上不该发生)时至少说清是什么。
@@ -414,7 +420,7 @@ export function PendingBell(props: {
                         onClick={() => dismissItem(itemSig(it))}>×</span>
                 </div>
               ) : (
-                <button className="pending-row" key={`${g.key}-${idx}`}
+                <button className="pending-row" key={it.type === "presentation" ? it.presentation_id : `${g.key}-${idx}`}
                         onClick={() => { setOpen(false); onOpenItem(it); }}>
                   <span className="pending-row-main">
                     {/* 库名对报告条目同样要显示(群组知识共享 P1):共享库里建的报告
@@ -422,6 +428,7 @@ export function PendingBell(props: {
                         改成「有库名」——名字为空(旧数据/库已删)时不渲染一个空格子。 */}
                     {pendingItemOrigin(it) && <span className="pending-row-nb">{pendingItemOrigin(it)}</span>}
                     <span className="pending-row-label">{labelFor(it)}</span>
+                    {it.type === "presentation" && <span className="pending-row-status">{presentationLabel(it)}</span>}
                     {it.type === "notebook_pending_delete" && bellDeletionHint(Boolean(it.is_owner), it.memory_count ?? 0) && (
                       <span className="pending-row-hint">{bellDeletionHint(Boolean(it.is_owner), it.memory_count ?? 0)}</span>
                     )}

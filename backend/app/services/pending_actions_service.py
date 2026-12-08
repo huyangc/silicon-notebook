@@ -26,7 +26,8 @@ class PendingActionsService:
     """
 
     def __init__(
-        self, projections, *, scale_runtime, source_ingestion=None, now=None, transfers=None
+        self, projections, *, scale_runtime, source_ingestion=None, now=None, transfers=None,
+        presentations=None, readable_notebook_names=None, can_use_presentations=None,
     ) -> None:
         self.projections = projections
         self.scale_runtime = scale_runtime
@@ -37,6 +38,9 @@ class PendingActionsService:
         # The web notebook export/import jobs (``NotebookTransferJobs``): their
         # entries come from the registry in memory, not from a projection.
         self.transfers = transfers
+        self.presentations = presentations
+        self._readable_notebook_names = readable_notebook_names
+        self._can_use_presentations = can_use_presentations
 
     def _bell_transfer_items(self, user_id: str) -> list[dict[str, Any]]:
         """The user's export/import jobs for the bell; a failure drops only this
@@ -47,6 +51,18 @@ class PendingActionsService:
             return self.transfers.pending_items(user_id)
         except Exception as exc:  # noqa: BLE001 - one kind must not hide the others
             _log.warning("pending actions: reading the transfer jobs failed (%s)", type(exc).__name__)
+            return []
+
+    def _bell_presentation_items(self, user_id: str) -> list[dict[str, Any]]:
+        if self.presentations is None:
+            return []
+        try:
+            if self._can_use_presentations is not None and not self._can_use_presentations(user_id):
+                return []
+            read_names = self._readable_notebook_names or self.projections.readable_notebook_names
+            return self.presentations.pending_items(user_id, read_names(user_id))
+        except Exception as exc:  # noqa: BLE001 - one kind must not hide the others
+            _log.warning("pending actions: reading the presentation jobs failed (%s)", type(exc).__name__)
             return []
 
     def deletion_notices(self, user_id: str) -> list[dict[str, Any]]:
@@ -138,6 +154,7 @@ class PendingActionsService:
         # 网页导出/导入作业:进行中的只呈现不计数(与 ask / index building 同理——用户
         # 自己刚发起的);导出完成待下载、作业失败计入 count(等用户处理)。
         items.extend(self._bell_transfer_items(user_id))
+        items.extend(self._bell_presentation_items(user_id))
         count = sum(
             1
             for item in items
@@ -150,6 +167,10 @@ class PendingActionsService:
             or (
                 item["type"] == "notebook_transfer"
                 and item["state"] in ("succeeded", "failed")
+            )
+            or (
+                item["type"] == "presentation"
+                and item["state"] in ("outline_ready", "done", "failed")
             )
             # type "ask"(进行中的提问)同样不计入 count:它是**状态展示**,不是
             # 「待你确认」的动作——用户几秒前刚发起它,让它响铃就是每问一个问题

@@ -9,6 +9,7 @@ import {
   ChevronRight,
   Copy,
   ListChecks,
+  Presentation,
   Share2,
   Sparkles,
   Table2,
@@ -1164,6 +1165,7 @@ function ModelErrorPanel({
 
 export function AnswerView({
   answer,
+  question = "",
   feedbackSent,
   onFeedback,
   onOpenKnowledgeGraph,
@@ -1180,6 +1182,7 @@ export function AnswerView({
   buildingScaleIndex,
   scaleIndexStatus,
   onSaveMemory,
+  onCreatePresentation,
   onShare,
   onImportGapSuggestion,
   importGapSuggestionDisabledReason,
@@ -1195,6 +1198,8 @@ export function AnswerView({
   rankingActions,
 }: {
   answer: AskResponse;
+  question?: string;
+  onCreatePresentation?: (answerId: string, question: string) => void;
   feedbackSent: string;
   /** 交互回调一律可选，判据统一：**没有承接方就不渲染那颗按钮**（沿用
    *  onOpenSource / onTestModel / onOpenModelStatus 的既有惯例）。绝不用 CSS
@@ -1577,6 +1582,11 @@ export function AnswerView({
             title={memorySaved ? "已保存到记忆" : "保存到记忆"}
             type="button"
           >{memorySaved ? <Check size={15} /> : <BookmarkPlus size={15} />}<span>{memorySaved ? "已保存到记忆" : "保存到记忆"}</span></button>
+        )}
+        {onCreatePresentation && answer.answer_id && (
+          <button className="answer-memory-save answer-presentation-action" type="button" onClick={() => onCreatePresentation(answer.answer_id, question)}>
+            <Presentation size={15} /><span>生成演示文稿</span>
+          </button>
         )}
         <div className="answer-feedback-actions">
           {onFeedback && (

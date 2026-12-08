@@ -29,6 +29,7 @@ from typing import (
     runtime_checkable,
 )
 
+from app.repositories.feature_group_ports import FeatureGroupStorePort
 from app.repositories.public_share_ports import AnswerLinkStorePort as AnswerLinkStorePort
 from app.repositories.relink_work_ports import RelinkWorkStorePort
 
@@ -5207,7 +5208,7 @@ class ShareRequestNotebookNotLiveError(RuntimeError):
 
 
 @runtime_checkable
-class GroupStorePort(Protocol):
+class GroupStorePort(FeatureGroupStorePort, Protocol):
     """群组 / 组成员 / 笔记本授权边的行持久化面。
 
     **不含任何授权判定谓词**:「谁能读这个 notebook」的唯一定义点仍是
