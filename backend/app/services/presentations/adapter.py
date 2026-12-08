@@ -11,6 +11,8 @@ from pathlib import Path
 from tempfile import TemporaryFile
 from threading import Event
 
+from app.domain.cancellation import CoreCancellation
+
 _REQUIRED_SCRIPTS = ("project_manager.py", "svg_quality_checker.py", "svg_to_pptx.py")
 _ENV_KEYS = ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR")
 _POLL_INTERVAL = 0.1
@@ -19,7 +21,7 @@ _NATIVE_EXPORT_BLOCK = "(blocks --native-charts-and-tables export)"
 _logger = logging.getLogger(__name__)
 
 
-class PresentationCancelled(Exception):
+class PresentationCancelled(CoreCancellation):
     pass
 
 

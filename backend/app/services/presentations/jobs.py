@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, Literal, NamedTuple
 from uuid import uuid4
 
+from app.core.llm_logging import private_model_interaction
 from app.models.ask import ASK_QUESTION_MAX_CHARS, AskEvidence
 from app.models.presentations import (
     PresentationCatalogResponse,
@@ -209,7 +210,8 @@ class PresentationJobs:
     def __init__(self, *, settings, storage_dir, models, source_files, ask_state, sources,
                  asset_reader, adapter: PptMasterAdapter | None = None,
                  engine_type: type[PptGenerationEngine] = PptGenerationEngine,
-                 evidence_retriever: Callable[..., AskEvidence] | None = None):
+                 evidence_retriever: Callable[..., AskEvidence] | None = None,
+                 can_read_notebook: Callable[[str, str], bool] | None = None):
         self._settings = settings
         self._storage_dir = storage_dir
         self._models = models
@@ -222,7 +224,10 @@ class PresentationJobs:
         self._engine = engine_type(
             settings=settings, models=models, adapter=self._adapter, source_files=source_files,
             sources=sources, asset_reader=asset_reader,
-            **({"evidence_retriever": evidence_retriever} if issubclass(engine_type, HarnessPptEngine) else {}),
+            **({
+                "evidence_retriever": evidence_retriever,
+                "can_read_notebook": can_read_notebook,
+            } if issubclass(engine_type, HarnessPptEngine) else {}),
         )
         self._lock = threading.Lock()
         self._active: Counter[str] = Counter()
@@ -661,10 +666,11 @@ class PresentationJobs:
             try:
                 if self._evidence_retriever is None:
                     raise PresentationUnavailable
-                evidence = self._evidence_retriever(
-                    initial["notebook_id"], _framework_retrieval_query(slide),
-                    user_id=initial["user_id"], cancel_event=event,
-                )
+                with private_model_interaction():
+                    evidence = self._evidence_retriever(
+                        initial["notebook_id"], _framework_retrieval_query(slide),
+                        user_id=initial["user_id"], cancel_event=event,
+                    )
                 extras[slide.slide_id] = _supplement_citations(evidence, initial["notebook_id"], [])
                 citations.extend(_supplement_citations(evidence, initial["notebook_id"], citations))
             except Exception:
@@ -733,7 +739,9 @@ class PresentationJobs:
                     ),
                 )
             old_by_id = {slide.slide_id: slide for slide in old_outline.slides}
-            revisions = {item["page_number"]: item.get("revision", 0) for item in initial["slides"]}
+            old_dest_rev = {item["page_number"]: item.get("revision", 0) for item in initial.get("slides", [])}
+            old_page_by_id = {slide.slide_id: slide.page_number for slide in old_outline.slides if slide.slide_id}
+            old_previews = initial.get("preview_paths", {})
             old_history = initial.get("slide_history", {})
             history = {}
             slides = []
@@ -741,13 +749,27 @@ class PresentationJobs:
                 page = slide.page_number
                 key = str(page)
                 old = old_by_id.get(slide.slide_id)
+                old_page = old_page_by_id.get(slide.slide_id)
+                prev_dest = old_dest_rev.get(page, 0)
+                revision = max(prev_dest, old_dest_rev.get(old_page, 0)) + 1
+                if reused[page] and old_page == page:
+                    try:
+                        previous_preview = self._artifact(directory, old_previews.get(key, ""))
+                    except PresentationNotFound:
+                        previous_preview = None
+                    preview = previews.get(page)
+                    if (preview is None and previous_preview is None) or (
+                        preview is not None and previous_preview is not None
+                        and _preview_hash(preview) == _preview_hash(previous_preview)
+                    ):
+                        revision = prev_dest
                 if (old is not None and old.page_number == page and old.speaker_notes == slide.speaker_notes
                         and reused[page] and old_history.get(key)):
                     history[key] = old_history[key]
                 slides.append(PresentationSlidePreview(
                     page_number=page, title=slide.title, role=slide.role, has_preview=page in previews,
                     speaker_notes=slide.speaker_notes if new_config.with_notes else "",
-                    revision=revisions.get(old.page_number, 0) + 1 if old is not None else 1,
+                    revision=revision,
                     can_revert=key in history,
                 ).model_dump(mode="json"))
             updates = {
@@ -901,10 +923,11 @@ class PresentationJobs:
                 try:
                     if self._evidence_retriever is None:
                         raise PresentationUnavailable
-                    evidence = self._evidence_retriever(
-                        initial["notebook_id"], req.supplement_query.strip() or req.instruction,
-                        user_id=initial["user_id"], cancel_event=event,
-                    )
+                    with private_model_interaction():
+                        evidence = self._evidence_retriever(
+                            initial["notebook_id"], req.supplement_query.strip() or req.instruction,
+                            user_id=initial["user_id"], cancel_event=event,
+                        )
                     citations = (materials or {}).get("citations", [])
                     extra = _supplement_citations(evidence, initial["notebook_id"], citations)
                     if extra:
@@ -1164,14 +1187,16 @@ class PresentationJobs:
         workspace = directory / "workspace"
         notebook_id = initial["notebook_id"]
         config = PresentationStyleConfig.model_validate(initial["style_config"])
+        materials = initial.get("source_materials")
         if source is None:
             try:
                 source = self._ask_state.answer_memory_source(initial["answer_id"])
             except KeyError:
                 source = {}
             if source.get("notebook_id") != notebook_id:
-                raise PresentationGenerationError("answer_missing", "原回答已无法读取，请从问答记录重新发起生成。")
-        materials = initial.get("source_materials")
+                if initial["status"] == "planning" or not isinstance(materials, dict):
+                    raise PresentationGenerationError("answer_missing", "原回答已无法读取，请从问答记录重新发起生成。")
+                source = {**materials, "notebook_id": notebook_id}
 
         def record_materials(citations: list[dict], new_image_count: int) -> None:
             nonlocal materials

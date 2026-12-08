@@ -27,6 +27,7 @@ from app.domain.reflect_action import ReflectActionHostPort
 from app.domain.ask_engine import AskEngineHostPort
 from app.domain.indexing_pipeline import IndexingPipelineHostPort
 from app.core.event_logging import EventLogger, llm_log_dir_aligned
+from app.core.llm_logging import private_model_interaction
 from app.repositories.bundle import PersistenceBundleFactory
 from app.repositories.filesystem.scale_artifact_store import ScaleArtifactStore
 from app.repositories.ports import (
@@ -2622,7 +2623,7 @@ class RepositoryRuntime:
         self.sharing_store.bind_insert_row(insert_row)
         self._wire_notebook_import(storage_dir=storage_dir, project_table=project_table)
         from app.models.ask import AskRequest
-        from app.services.presentations.engine import PptGenerationEngine
+        from app.services.presentations.engine import PptGenerationEngine, PresentationGenerationError
         from app.services.presentations.harness_engine import HarnessPptEngine, harness_sdk_available
         from app.services.presentations.jobs import PresentationJobs
 
@@ -2632,17 +2633,22 @@ class RepositoryRuntime:
             else PptGenerationEngine
         )
 
+        can_read_notebook = self.sharing_store.user_can_read_notebook
+
         def retrieve_evidence(notebook_id, query, *, user_id, cancel_event):
-            return self.ask_service().ask_evidence(
-                notebook_id, AskRequest(question=query, mode="chunk", output="evidence"),
-                user_id=user_id, cancel_event=cancel_event,
-            )
+            with private_model_interaction():
+                if not can_read_notebook(notebook_id, user_id):
+                    raise PresentationGenerationError("access_denied", "当前无法读取此笔记本，请确认笔记本权限后重试。")
+                return self.ask_service().ask_evidence(
+                    notebook_id, AskRequest(question=query, mode="chunk", output="evidence"),
+                    user_id=user_id, cancel_event=cancel_event,
+                )
 
         self.presentations = PresentationJobs(
             settings=self.settings, storage_dir=storage_dir, models=self.models,
             source_files=self.source_files, ask_state=self.ask_state, sources=self.source_store,
             asset_reader=self.knowhow_store.get_notebook_asset, engine_type=engine_type,
-            evidence_retriever=retrieve_evidence,
+            evidence_retriever=retrieve_evidence, can_read_notebook=can_read_notebook,
         )
         self.catalog.presentation_jobs = weakref.ref(self.presentations)
         self.notebook_copies = NotebookCopyService(

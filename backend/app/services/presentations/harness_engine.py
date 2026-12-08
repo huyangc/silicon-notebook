@@ -274,7 +274,7 @@ class HarnessPptEngine(PptGenerationEngine):
     def __init__(
         self, *, settings, models, adapter, source_files, sources, asset_reader,
         runner: Callable[[dict, dict[str, str], Event, _Activity], str] = _run_worker,
-        evidence_retriever=None,
+        evidence_retriever=None, can_read_notebook: Callable[[str, str], bool] | None = None,
     ):
         super().__init__(
             settings=settings, models=models, adapter=adapter, source_files=source_files,
@@ -282,6 +282,7 @@ class HarnessPptEngine(PptGenerationEngine):
         )
         self._runner = runner
         self._evidence_retriever = evidence_retriever
+        self._can_read_notebook = can_read_notebook
 
     def _notebook_bridge(
         self, config: PresentationStyleConfig, notebook_id: str, user_id: str, images_dir: Path, event: Event,
@@ -296,6 +297,7 @@ class HarnessPptEngine(PptGenerationEngine):
             sources=self._sources, source_files=self._source_files, asset_reader=self._asset_reader,
             cancel_event=event, on_activity=on_activity,
             max_searches=max_searches, max_images=max_images,
+            can_read_notebook=self._can_read_notebook,
         )
 
     def _run_harness(
@@ -308,15 +310,14 @@ class HarnessPptEngine(PptGenerationEngine):
         if skill_dir is None:
             raise PresentationGenerationError("ppt_harness_failed", _RUN_ERROR)
 
-        def invoke(service):
+        def invoke(service, suspend_slot):
+            if bridge is not None:
+                bridge.suspend_model_slot = suspend_slot
             try:
                 return self._invoke_worker(cwd, brief, event, activity, skill_dir, service, bridge, on_citations)
-            except (AskCancelled, PresentationCancelled):
-                # The breaker ignores CancelledError.
-                raise CancelledError() from None
             except PresentationGenerationError as exc:
                 if event.is_set():
-                    raise CancelledError() from None
+                    raise PresentationCancelled from None
                 if exc.code == "ppt_harness_failed" and not isinstance(exc, _HarnessLocalError):
                     raise ModelProviderError(code=exc.code) from exc
                 raise
@@ -328,7 +329,7 @@ class HarnessPptEngine(PptGenerationEngine):
             service = self._models.registry.service_for(SVG_WORKLOAD)
             if service is None:
                 raise PresentationGenerationError("ppt_harness_failed", _RUN_ERROR)
-            return invoke(service)
+            return invoke(service, nullcontext)
         except (AskCancelled, CancelledError):
             raise PresentationCancelled from None
         except ModelSchedulingError:

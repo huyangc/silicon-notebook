@@ -5,6 +5,7 @@ import json
 import secrets
 import socket
 from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 from contextvars import copy_context
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -17,7 +18,7 @@ from app.core.llm_logging import private_model_interaction
 from app.services.knowhow.assets import AssetService
 
 from .catalog import DEFAULT_RETRIEVAL_LEVEL, retrieval_budget_for
-from .engine import copy_verified_raster, notebook_raster
+from .engine import PresentationGenerationError, copy_verified_raster, notebook_raster
 from .materials import citation_identity, evidence_citation
 
 MAX_NOTEBOOK_SEARCHES_PER_RUN, MAX_NOTEBOOK_IMAGE_FETCHES_PER_RUN = retrieval_budget_for(DEFAULT_RETRIEVAL_LEVEL)
@@ -42,12 +43,16 @@ class NotebookRetrievalBridge:
         project_images_dir: Path | None = None, evidence_retriever, sources, source_files,
         asset_reader, cancel_event: Event, on_activity: Callable[[str], None] | None = None,
         max_searches: int = MAX_NOTEBOOK_SEARCHES_PER_RUN, max_images: int = MAX_NOTEBOOK_IMAGE_FETCHES_PER_RUN,
+        can_read_notebook: Callable[[str, str], bool] | None = None,
+        suspend_model_slot: Callable[[], AbstractContextManager[None]] | None = None,
     ):
         self._notebook_id = notebook_id
         self._user_id = user_id
         self._workspace_images = workspace_images_dir
         self._project_images = project_images_dir
         self._retrieve = evidence_retriever
+        self._can_read_notebook = can_read_notebook
+        self.suspend_model_slot = suspend_model_slot or nullcontext
         self._sources = sources
         self._source_files = source_files
         self._asset_reader = asset_reader
@@ -108,6 +113,9 @@ class NotebookRetrievalBridge:
 
     def _stopped(self) -> bool:
         return self._closed.is_set() or self._cancel.is_set()
+
+    def _has_notebook_access(self) -> bool:
+        return self._can_read_notebook is None or self._can_read_notebook(self._notebook_id, self._user_id)
 
     def _read_request(self, connection: socket.socket) -> bytes:
         deadline = monotonic() + _REQUEST_TIMEOUT_SECONDS
@@ -177,10 +185,17 @@ class NotebookRetrievalBridge:
             return _error("search_budget_exceeded")
         self._search_count += 1
         _emit_notebook_activity(self._activity, message="正在检索当前笔记本补充资料")
-        with private_model_interaction():
-            evidence = self._retrieve(
-                self._notebook_id, query.strip(), user_id=self._user_id, cancel_event=self._cancel,
-            )
+        if not self._has_notebook_access():
+            return _error("access_denied")
+        try:
+            with self.suspend_model_slot(), private_model_interaction():
+                evidence = self._retrieve(
+                    self._notebook_id, query.strip(), user_id=self._user_id, cancel_event=self._cancel,
+                )
+        except PresentationGenerationError as error:
+            if error.code == "access_denied":
+                return _error(error.code)
+            raise
         if self._stopped():
             return _error("cancelled")
 
@@ -251,6 +266,8 @@ class NotebookRetrievalBridge:
             return _error("image_budget_exceeded")
         self._image_count += 1
         _emit_notebook_activity(self._activity, message="正在获取当前笔记本原图")
+        if not self._has_notebook_access():
+            return _error("access_denied")
         directories = self._image_directories()
         cached = self._images.get(asset_id)
         if cached is None:
@@ -270,6 +287,8 @@ class NotebookRetrievalBridge:
             while f"image_{index}" in occupied:
                 index += 1
             name = f"image_{index}{source.suffix.lower()}"
+            if not self._has_notebook_access():
+                return _error("access_denied")
             try:
                 width, height = self._write_image(source, self._workspace_images / name)
             except (OSError, SyntaxError, Image.DecompressionBombError):
@@ -282,6 +301,8 @@ class NotebookRetrievalBridge:
         name = image["filename"]
         for directory in directories:
             if not directory.is_symlink() and directory != self._workspace_images:
+                if not self._has_notebook_access():
+                    return _error("access_denied")
                 self._write_image(source, directory / name)
         return {
             "ok": True, "filename": name, "width": image["width"], "height": image["height"],

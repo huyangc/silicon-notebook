@@ -637,6 +637,10 @@ transport disconnect / navigation / refresh
 
 每个物理服务独立执行 TOML `max_concurrency`，总队列上限为 `10 × max_concurrency`，单 actor 排队上限为 `2 × max_concurrency`。调度按 interactive:report:background 固定 `8:2:1`，同优先级内按 actor round-robin；排队截止时间分别为 30/300/1800 秒。一次 fatal 或连续三次 transient provider 故障打开 breaker 30 秒，half-open 只允许一个探测调用。不同 service id 的容量、队列与 breaker 互不影响；batch 与在线调用共用同一流程，业务 worker 数不能乘大模型并发。
 
+Harness 通过同一队列获得 `report_section` 服务席位的租约，由演示文稿作业线程运行工作进程。
+笔记本桥接检索期间，租约归还席位，允许证据检索中的模型调用及其他排队工作继续执行。
+桥接返回检索结果前重新取得席位。租约关闭时结算熔断许可，取消时释放许可。
+
 ### 3.3 联合检索与回答合成
 
 论文工具执行与账目在 `reasoning_paper_actions.py`，章节定位、重放与读取在

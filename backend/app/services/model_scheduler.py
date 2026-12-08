@@ -4,12 +4,14 @@ import time
 import threading
 from collections import OrderedDict, deque
 from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass
-from typing import Callable, Generic, TypeVar
+from typing import Callable, Generic, Iterator, Literal, TypeVar
 
 from app.services.model_circuit_breaker import BreakerPermit, ServiceCircuitBreaker
 from app.services.model_work import (
     ModelPriority,
+    ModelProviderError,
     ModelQueueFull,
     ModelQueueTimeout,
     ModelServiceUnavailable,
@@ -31,10 +33,73 @@ _DISPATCH_PATTERN = (
 @dataclass
 class _QueuedWork(Generic[T]):
     context: ModelWorkContext
-    invoke: Callable[[], T]
+    invoke: Callable[[], T] | None
     future: Future[T]
     enqueued_at: float
     permit: BreakerPermit
+
+
+class SchedulerLease:
+    """A scheduler slot owned by a caller running outside the executor."""
+
+    def __init__(self, scheduler: ServiceScheduler, context: ModelWorkContext, permit: BreakerPermit):
+        self._scheduler = scheduler
+        self._context = context
+        self._permit = permit
+        self._held = True
+        self._closed = False
+        self._suspensions = 0
+
+    @contextmanager
+    def suspend(self) -> Iterator[None]:
+        scheduler = self._scheduler
+        with scheduler._condition:
+            if self._closed:
+                raise CancelledError()
+            self._suspensions += 1
+            if self._held:
+                self._held = False
+                scheduler._finish_active()
+        try:
+            yield
+        finally:
+            with scheduler._condition:
+                self._suspensions -= 1
+                while not (self._closed or self._suspensions or self._held):
+                    if self._context.cancel_event is not None and self._context.cancel_event.is_set():
+                        raise CancelledError()
+                    if scheduler._shutdown:
+                        raise ModelServiceUnavailable(support_id=self._context.support_id)
+                    if scheduler._active < scheduler.maximum:
+                        scheduler._active += 1
+                        self._held = True
+                        break
+                    scheduler._wait(scheduler._condition, scheduler._CANCELLATION_POLL_SECONDS)
+
+    def close(
+        self, outcome: Literal["success", "failure", "cancelled"], *, error: BaseException | None = None,
+    ) -> None:
+        scheduler = self._scheduler
+        with scheduler._condition:
+            if self._closed:
+                return
+            self._closed = True
+        try:
+            if outcome == "success":
+                scheduler._breaker.record_success(self._permit)
+            elif outcome == "failure":
+                transition = scheduler._breaker.record_failure(self._permit, error or ModelProviderError())
+                if transition.opened:
+                    scheduler._drain_unavailable()
+            else:
+                scheduler._breaker.abandon(self._permit)
+        finally:
+            with scheduler._condition:
+                if self._held:
+                    scheduler._active -= 1
+                    self._held = False
+                scheduler._open_leases -= 1
+                scheduler._condition.notify_all()
 
 
 class ServiceScheduler:
@@ -67,6 +132,7 @@ class ServiceScheduler:
         self._actor_queued: dict[str, int] = {}
         self._queued = 0
         self._active = 0
+        self._open_leases = 0
         self._dispatch_index = 0
         self._shutdown = False
         self._shutdown_lock = threading.Lock()
@@ -88,6 +154,20 @@ class ServiceScheduler:
         invoke: Callable[[], T],
     ) -> Future[T]:
         future: Future[T] = Future()
+        self._enqueue(context, future, invoke)
+        return future
+
+    def acquire_lease(
+        self, context: ModelWorkContext, *, admission: AbstractContextManager[None] | None = None,
+    ) -> SchedulerLease:
+        future: Future[SchedulerLease] = Future()
+        with admission if admission is not None else nullcontext():
+            self._enqueue(context, future, None)
+        return future.result()
+
+    def _enqueue(
+        self, context: ModelWorkContext, future: Future[T], invoke: Callable[[], T] | None,
+    ) -> None:
         stale: list[tuple[_QueuedWork, str]] = []
         error: BaseException | None = None
         cancel_new = False
@@ -128,13 +208,12 @@ class ServiceScheduler:
                         self._actor_queued.get(context.actor_id, 0) + 1
                     )
                     future.add_done_callback(self._wake_if_cancelled)
-                    self._condition.notify()
+                    self._condition.notify_all()
         self._settle_stale(stale)
         if cancel_new:
             future.cancel()
         elif error is not None:
             future.set_exception(error)
-        return future
 
     def snapshot(self) -> SchedulerSnapshot:
         with self._condition:
@@ -157,6 +236,9 @@ class ServiceScheduler:
         self.stop_admission()
         self._dispatcher.join()
         self._executor.shutdown(wait=wait, cancel_futures=False)
+        if wait:
+            with self._condition:
+                self._condition.wait_for(lambda: self._open_leases == 0)
 
     def stop_admission(self) -> None:
         """Atomically reject new work and cancel queued work without waiting."""
@@ -175,7 +257,7 @@ class ServiceScheduler:
         if not future.cancelled():
             return
         with self._condition:
-            self._condition.notify()
+            self._condition.notify_all()
 
     def _dispatch_loop(self) -> None:
         while True:
@@ -202,6 +284,9 @@ class ServiceScheduler:
                 self._breaker.abandon(item.permit)
                 self._finish_active()
                 continue
+            if item.invoke is None:
+                self._grant_lease(item)
+                continue
             try:
                 self._executor.submit(self._execute, item)
             except BaseException:
@@ -212,15 +297,28 @@ class ServiceScheduler:
                 )
                 self._finish_active()
 
+    def _grant_lease(self, item: _QueuedWork) -> None:
+        try:
+            self._check_ready(item.context)
+        except (CancelledError, ModelQueueTimeout) as error:
+            self._breaker.abandon(item.permit)
+            self._finish_active()
+            self._set_running_exception(item.future, error)
+        else:
+            with self._condition:
+                self._open_leases += 1
+            self._set_running_result(item.future, SchedulerLease(self, item.context, item.permit))
+
+    def _check_ready(self, context: ModelWorkContext) -> None:
+        if self._clock() >= context.deadline_at:
+            raise ModelQueueTimeout(support_id=context.support_id)
+        if context.cancel_event is not None and context.cancel_event.is_set():
+            raise CancelledError()
+
     def _execute(self, item: _QueuedWork) -> None:
         try:
-            if self._clock() >= item.context.deadline_at:
-                raise ModelQueueTimeout(support_id=item.context.support_id)
-            if (
-                item.context.cancel_event is not None
-                and item.context.cancel_event.is_set()
-            ):
-                raise CancelledError()
+            self._check_ready(item.context)
+            assert item.invoke is not None
             result = item.invoke()
         except BaseException as error:
             transition = self._breaker.record_failure(item.permit, error)
