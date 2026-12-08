@@ -2798,11 +2798,13 @@ the receipts of the files before it are still printed.
 ## Presentation generation jobs
 
 Run presentation jobs in a single API process. Metadata and working files live
-under `<storage>/presentations/<notebook_id>/<presentation_id>/`. Startup marks
-interrupted planning and initial rendering jobs as failed. It restores the
-previous completed artifacts for interrupted slide adjustments. The author can
-still confirm a saved draft after a restart. Use the presentation delete endpoint to remove a
-job and its files. See the [presentation API](./product-and-api.md#editable-presentations-from-an-answer).
+under `<storage>/presentations/<notebook_id>/<presentation_id>/`. Server startup marks
+interrupted planning and initial rendering jobs as failed and restores the previous
+completed artifacts for interrupted slide and framework adjustments. Offline tools leave
+presentation state intact when opening the repository. The author can still confirm a
+saved draft after a restart. The presentation delete endpoint removes one job and its files.
+Permanent notebook deletion cancels active presentation jobs and sweeps the notebook's
+presentation directory as the workers exit. See the [presentation API](./product-and-api.md#editable-presentations-from-an-answer).
 
 ## Web notebook export and import jobs
 

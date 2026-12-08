@@ -2546,6 +2546,9 @@ class RepositoryRuntime:
             # already excludes an in-process racer on its own.
             scale_build_claim_in_process=self._claim_notebook_in_process,
             scale_build_release_in_process=self._release_notebook_in_process,
+            purge_presentations=(
+                lambda notebook_id: self.presentations.purge_notebook(notebook_id)
+            ) if self.presentations is not None else None,
         )
         return self.knowledge_lifecycle
 
@@ -2641,7 +2644,7 @@ class RepositoryRuntime:
             asset_reader=self.knowhow_store.get_notebook_asset, engine_type=engine_type,
             evidence_retriever=retrieve_evidence,
         )
-        self.presentations.recover_on_start()
+        self.catalog.presentation_jobs = weakref.ref(self.presentations)
         self.notebook_copies = NotebookCopyService(
             store=self.sharing_store,
             catalog=self.catalog,

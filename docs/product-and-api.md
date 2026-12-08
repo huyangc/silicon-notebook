@@ -5599,7 +5599,8 @@ or cancelled task under its existing ID. A saved outline with all referenced ima
 Retrying a task in another status or with an active worker returns 409.
 
 `POST /{presentation_id}/cancel` requests cancellation. `DELETE /{presentation_id}`
-cancels ongoing work and removes the job files. While generating a new deck, `slides` lists the
+cancels ongoing work and removes the job files. Permanent notebook deletion cancels all of its
+presentation jobs and removes their files after any active workers exit. While generating a new deck, `slides` lists the
 outlined pages and sets `has_preview` once a validated SVG is available at
 `/{presentation_id}/slides/{page_number}/preview`. A page's `revision` changes when its published
 SVG is updated. Completed jobs serve final previews and an authenticated PPTX attachment at
@@ -5607,7 +5608,8 @@ SVG is updated. Completed jobs serve final previews and an authenticated PPTX at
 cited evidence and its available parsed raster images from the same notebook.
 It runs no external image search or generation. When enabled, DeepSeek Harness
 uses the `ppt-master` Skill to plan the outline, draw the deck, revise single slides
-and draw pages changed by a framework adjustment. With autonomous retrieval enabled,
+and draw pages changed by a framework adjustment. Harness runs share the service concurrency,
+queue, and circuit breaker of the configured `report_section` model service. With autonomous retrieval enabled,
 each of those runs can search the current notebook under the creator's evidence scope
 and fetch verified source images on demand, subject to the per-run tier limits below.
 With autonomous retrieval off, Harness uses the materials already supplied to the run.
@@ -5617,8 +5619,8 @@ Public web search and fetch tools are disabled. Searches and image fetches appea
 deduplicated by source, element, location and excerpt, and update the copied image count.
 Harness SVGs can reference raster images in the project's local image directory, including images
 copied during earlier runs. This leaves the reviewed outline's image assignments intact.
-The service validates authored SVGs
-and runs its own final quality check before publishing. Drawing progress counts existing expected
+The service validates and normalizes authored SVGs, runs its own final quality check, then
+compiles the downloadable PPTX from the verified SVGs and approved notes. Drawing progress counts existing expected
 SVGs. Checking requires at least one expected SVG and exporting requires all of them. If the
 Harness run times out with all expected SVGs present, the service validates and checks them,
 then compiles the PPTX from the verified pages and approved notes if those checks pass.
@@ -5669,6 +5671,8 @@ A new or edited slide is drawn using the original palette. The other slides reus
 byte for byte. Changing the visual style or canvas redraws every slide, as indicated before
 submission. 「为新增或修改的页面从笔记本检索补充信息」 retrieves evidence through Ask for
 the slides being redrawn and adds distinct notebook citations when the update succeeds.
+Each retrieval query includes the slide title and adds whole content items as the Ask question
+limit permits. The saved outline retains all slide content.
 The previous PPTX remains downloadable during the build. Success publishes the new outline,
 previews and PPTX together, increments slide revisions, and clears invalid single-slide undo
 history. Failure, cancellation, or process restart restores `done` with the original artifacts
