@@ -118,6 +118,7 @@ def test_run_startup_migrates_warms_and_flips_ready():
     """End-to-end wiring: run_startup constructs the repo (migrate + seed), warms
     the open-path caches, and flips readiness to ready — exactly what the lifespan
     daemon thread does in production."""
+    from app.api import deps
     from app.services import startup_warmup
 
     lease = startup_warmup.begin_lifecycle()
@@ -128,6 +129,12 @@ def test_run_startup_migrates_warms_and_flips_ready():
         assert snap["phase"] == "ready"
         assert readiness.is_ready() is True
         assert snap["error"] is None
+        groups = deps.group_repository()
+        group_id = groups.get_feature_group_id(deps.PRESENTATION_ACCESS_GROUP_KEY)
+        assert group_id
+        group = groups.get_group(group_id)
+        assert group is not None and group["name"] == repo.settings.ppt_allowed_group_name
+        assert not group["is_public"] and groups.user_group_role(group_id, group["owner_id"]) == "admin"
     finally:
         startup_warmup.close_repository(lease, repo)
 

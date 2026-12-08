@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import Home from "../../app/page";
 import { setToken } from "../../app/auth";
+import { groupsHash } from "../../app/group-api";
 
 afterEach(() => {
   cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks();
@@ -18,6 +19,7 @@ function server(active: boolean, kind: "sources" | "knowledge" = "sources", sour
   let sourceMode: "updated" | "deleted" | "temporary" = "updated";
   let heldSourceDetail: Promise<Response> | null = null;
   let failSourceList = false;
+  let presentationPermitted = false;
   const notebook = { id: "n1", name: "协作库", purpose: "", primary_domain: "", status: "ready", counts: {}, created_label: "", access: "owner", can_manage_content: true, can_manage_notebook: true, ask_available: false, paper_meta_missing: false, collab_pulse: active, pulse_cursor: "e:1" };
   const json = (value: unknown, status = 200) => Response.json(value, { status });
   const sourceDetail = () => ({ id: "s1", notebook_id: sourceNotebookId, title: sourceVersion === 1 ? "协作者新增资料" : "更新后的来源", display_title: sourceVersion === 1 ? "协作者新增资料" : "更新后的来源", type: "text", status: "ready", parse_status: "extracted", summary: sourceVersion === 1 ? "原来的来源摘要" : "协作者更新后的摘要", element_count: 1, file_name: "synthetic.txt", file_size: 5 });
@@ -31,6 +33,8 @@ function server(active: boolean, kind: "sources" | "knowledge" = "sources", sour
     if (path === "/api/notebooks") return json([notebook]);
     if (path === "/api/notebooks/n1") return json(notebook);
     if (path === "/api/notebooks/n1/conversations") return json([]);
+    if (path === "/api/presentations/catalog") return json({ permitted: presentationPermitted });
+    if (path === "/api/groups") return json([]);
     if (path === "/api/notebooks/n1/sources") {
       sourceReads += 1;
       if (failSourceList) { failSourceList = false; return json({ detail: "synthetic private diagnostic" }, 503); }
@@ -65,6 +69,7 @@ function server(active: boolean, kind: "sources" | "knowledge" = "sources", sour
     updateSource: (mode: typeof sourceMode) => { sourceMode = mode; sourceVersion += 1; },
     restoreSource: () => { sourceMode = "updated"; },
     failNextSourceList: () => { failSourceList = true; },
+    setPresentationPermitted: (permitted: boolean) => { presentationPermitted = permitted; },
     holdSourceDetail: () => {
       let release!: (response: Response) => void;
       heldSourceDetail = new Promise((resolve) => { release = resolve; });
@@ -91,6 +96,30 @@ test("real Home opens a noncollaborative notebook without a pulse or activity re
   expect(screen.queryByRole("region", { name: "协作动态" })).toBeNull();
   expect(fixture.calls.filter((call) => /\/(pulse|activity)$/.test(call.path))).toEqual([]);
   expect(fixture.sourceReads()).toBe(1);
+});
+
+test("real Home refreshes presentation access on returning from Groups", async () => {
+  const fixture = server(false);
+  render(<Home />);
+  const navigate = (hash: string) => act(() => {
+    window.history.replaceState(null, "", hash);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  });
+  await screen.findByRole("button", { name: "返回主页" });
+  expect(screen.queryByRole("button", { name: "演示文稿" })).toBeNull();
+
+  navigate(groupsHash());
+  await screen.findByRole("button", { name: "新建群组" });
+  fixture.setPresentationPermitted(true);
+  navigate("#notebook=n1");
+  expect(await screen.findByRole("button", { name: "演示文稿" })).toBeVisible();
+
+  navigate(groupsHash());
+  await screen.findByRole("button", { name: "新建群组" });
+  fixture.setPresentationPermitted(false);
+  navigate("#notebook=n1");
+  await screen.findByRole("button", { name: "问答" });
+  await waitFor(() => expect(screen.queryByRole("button", { name: "演示文稿" })).toBeNull());
 });
 
 test.each(["updated", "deleted", "temporary"] as const)("real Home refreshes a source detail over a collapsed sidebar on %s", async (outcome) => {

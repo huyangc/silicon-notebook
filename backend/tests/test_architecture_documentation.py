@@ -530,13 +530,13 @@ def test_mount_documentation_describes_explicit_reference_library_model_and_zero
     )
 
 
-def test_workspace_documentation_names_four_tabs_and_actual_toolbar_actions():
+def test_workspace_documentation_names_five_tabs_and_actual_toolbar_actions():
     _assert_contract("docs/product-and-api.md", (
-        "four tabs — **问答** (Ask), **知识库** (Knowledge), **记忆** (Memory), and **深度报告** (Deep Report)",
+        "five built-in tabs — **问答** (Ask), **知识库** (Knowledge), **记忆** (Memory), **深度报告** (Deep Report), and **演示文稿** (Presentations)",
         "The Analysis menu itself contains only the promotion queue",
     ))
     _assert_contract("docs/product-and-api_zh.md", (
-        "四个 tab——**问答**（Ask）、**知识库**（Knowledge）、**记忆**（Memory）、**深度报告**（Deep Report）",
+        "五个内建 tab——**问答**（Ask）、**知识库**（Knowledge）、**记忆**（Memory）、**深度报告**（Deep Report）、**演示文稿**（Presentations）",
         "「分析」菜单本身只包含晋升队列",
     ))
     # These snapshots predate Memory and must not be silently rewritten as current UI.

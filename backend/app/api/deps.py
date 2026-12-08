@@ -10,6 +10,10 @@ from app.core.audit_actor import session_audit_principal
 from app.core.request_context import get_request_user, set_request_user, reset_request_user
 from app.services.model_work import model_artifact_scope
 from app.services.memory_suggest_service import MemorySuggestService
+from app.services.presentations.access import (
+    PRESENTATION_ACCESS_GROUP_KEY as PRESENTATION_ACCESS_GROUP_KEY,
+)
+from app.services.presentations.access import has_presentation_group_membership
 from app.models.identity import UserProfile
 from app.api.collab_marks import append_mark
 from app.bootstrap import application_extension_runtime, create_application_repository
@@ -77,6 +81,9 @@ def notebook_transfer_jobs():
     state of the one API process plus its sidecar files. Not on the facade: its
     public surface only shrinks."""
     return repository()._runtime.notebook_transfers  # type: ignore[attr-defined]
+
+def presentation_jobs():
+    return repository()._runtime.presentations  # type: ignore[attr-defined]
 
 def notebook_access_repository() -> NotebookAccessRepository:
     return repository()._runtime.sharing  # type: ignore[attr-defined]
@@ -270,6 +277,17 @@ async def get_current_user(request: Request) -> AsyncIterator[UserProfile]:
             yield user
     finally:
         reset_request_user(ctx_token)
+
+
+def user_can_use_presentations(user: UserProfile) -> bool:
+    allowed_name = get_settings().ppt_allowed_group_name.strip()
+    return not allowed_name or has_presentation_group_membership(group_repository(), user.id)
+
+
+def require_presentation_access(user: UserProfile = Depends(get_current_user)) -> UserProfile:
+    if not user_can_use_presentations(user):
+        raise user_error(403, "当前账号未开通演示文稿功能，请联系管理员将你加入演示文稿权限组。")
+    return user
 
 
 async def require_notebook_write(

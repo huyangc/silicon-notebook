@@ -10,6 +10,8 @@ import {
   pendingView,
   askElapsedLabel,
   pendingItemOrigin,
+  presentationInProgress,
+  presentationLabel,
   transferInProgress,
   transferLabel,
 } from "../../app/pending-actions.ts";
@@ -17,6 +19,43 @@ import {
 const report = { type: "report_outline", notebook_id: "nb1", notebook_name: "NB1", report_id: "r1", title: "T" };
 const gov = { type: "governance", notebook_id: "nb2", notebook_name: "NB2", subtype: "merge", count: 334 };
 const idx = { type: "index", notebook_id: "nb3", notebook_name: "NB3", state: "suggested" };
+
+const presentation = { type: "presentation", presentation_id: "p1", state: "generating", stage: "drawing", progress: { done: 3, total: 5 } };
+
+test("presentation signatures ignore progress and renew on state changes", () => {
+  const sig = itemSig(presentation);
+  assert.equal(sig, "presentation:p1:generating");
+  const progress = { ...presentation, stage: "repairing", progress: { done: 4, total: 5 } };
+  assert.equal(itemSig(progress), sig);
+  assert.deepEqual(pendingView([progress], [], [], [sig]).visibleItems, []);
+  for (const state of ["outline_ready", "done", "failed"]) {
+    const item = { ...presentation, state };
+    assert.equal(itemSig(item), `presentation:p1:${state}`);
+    assert.equal(pendingView([item], [], [], [sig]).unread, 1);
+  }
+});
+
+test("presentation labels cover each stage and expose the failure reason", () => {
+  assert.equal(presentationLabel({ ...presentation, state: "planning" }), "正在规划大纲");
+  assert.equal(presentationLabel({ ...presentation, state: "outline_ready" }), "大纲已就绪，请审阅");
+  for (const [stage, label] of [
+    ["drawing", "正在绘制"], ["checking", "正在检查质量"],
+    ["repairing", "正在修正"], ["exporting", "正在导出"],
+  ]) {
+    assert.equal(presentationLabel({ ...presentation, stage }), `${label} · 3 / 5 页`);
+  }
+  assert.equal(presentationLabel({ ...presentation, state: "done" }), "演示文稿已生成，点击预览或下载");
+  assert.equal(presentationLabel({ ...presentation, state: "failed" }), "演示文稿生成失败");
+  assert.equal(presentationLabel({ ...presentation, state: "failed", user_message: "请精简本页内容" }), "请精简本页内容");
+});
+
+test("presentation badges count only outline review and terminal tasks", () => {
+  const items = ["planning", "generating", "outline_ready", "done", "failed"].map((state) => ({ ...presentation, state }));
+  assert.deepEqual(items.map(presentationInProgress), [true, true, false, false, false]);
+  assert.equal(presentationInProgress({ ...report, state: "planning" }), false);
+  assert.deepEqual(pendingView(items, [], [], []), { visibleItems: items, visibleDone: [], unread: 3 });
+  assert.equal(pendingView(items, [], [itemSig(items[2]), itemSig(items[3])], []).unread, 1);
+});
 
 test("itemSig is stable per identity; governance count is part of the signature", () => {
   assert.equal(itemSig(report), "report:r1");

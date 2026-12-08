@@ -11710,6 +11710,960 @@
           "title": "PasswordChangeRequest",
           "type": "object"
         },
+        "PresentationActivityItem": {
+          "properties": {
+            "message": {
+              "title": "Message",
+              "type": "string"
+            },
+            "stage": {
+              "title": "Stage",
+              "type": "string"
+            },
+            "timestamp": {
+              "title": "Timestamp",
+              "type": "string"
+            }
+          },
+          "required": [
+            "timestamp",
+            "stage",
+            "message"
+          ],
+          "title": "PresentationActivityItem",
+          "type": "object"
+        },
+        "PresentationCatalogResponse": {
+          "properties": {
+            "available": {
+              "title": "Available",
+              "type": "boolean"
+            },
+            "default_preset_id": {
+              "title": "Default Preset Id",
+              "type": "string"
+            },
+            "default_retrieval_level": {
+              "default": "standard",
+              "enum": [
+                "light",
+                "standard",
+                "deep"
+              ],
+              "title": "Default Retrieval Level",
+              "type": "string"
+            },
+            "llm_ready": {
+              "title": "Llm Ready",
+              "type": "boolean"
+            },
+            "max_slides": {
+              "title": "Max Slides",
+              "type": "integer"
+            },
+            "modes": {
+              "items": {
+                "$ref": "#/components/schemas/PresentationModeOption"
+              },
+              "title": "Modes",
+              "type": "array"
+            },
+            "permitted": {
+              "default": true,
+              "title": "Permitted",
+              "type": "boolean"
+            },
+            "presets": {
+              "items": {
+                "$ref": "#/components/schemas/PresentationStylePreset"
+              },
+              "title": "Presets",
+              "type": "array"
+            },
+            "retrieval_levels": {
+              "items": {
+                "$ref": "#/components/schemas/PresentationRetrievalLevelOption"
+              },
+              "title": "Retrieval Levels",
+              "type": "array"
+            },
+            "supports_notebook_retrieval": {
+              "default": false,
+              "title": "Supports Notebook Retrieval",
+              "type": "boolean"
+            },
+            "unavailable_reason": {
+              "title": "Unavailable Reason",
+              "type": "string"
+            },
+            "visual_styles": {
+              "items": {
+                "$ref": "#/components/schemas/PresentationVisualStyleOption"
+              },
+              "title": "Visual Styles",
+              "type": "array"
+            }
+          },
+          "required": [
+            "available",
+            "unavailable_reason",
+            "llm_ready",
+            "presets",
+            "visual_styles",
+            "modes",
+            "default_preset_id",
+            "max_slides"
+          ],
+          "title": "PresentationCatalogResponse",
+          "type": "object"
+        },
+        "PresentationCreateFromAnswerRequest": {
+          "properties": {
+            "answer_id": {
+              "title": "Answer Id",
+              "type": "string"
+            },
+            "canvas_format": {
+              "default": "ppt169",
+              "enum": [
+                "ppt169",
+                "ppt43"
+              ],
+              "title": "Canvas Format",
+              "type": "string"
+            },
+            "custom_instructions": {
+              "default": "",
+              "maxLength": 1000,
+              "title": "Custom Instructions",
+              "type": "string"
+            },
+            "generation_flow": {
+              "default": "outline_first",
+              "enum": [
+                "direct",
+                "outline_first"
+              ],
+              "title": "Generation Flow",
+              "type": "string"
+            },
+            "mode": {
+              "default": "",
+              "title": "Mode",
+              "type": "string"
+            },
+            "native_charts_and_tables": {
+              "default": true,
+              "title": "Native Charts And Tables",
+              "type": "boolean"
+            },
+            "notebook_retrieval_enabled": {
+              "default": true,
+              "title": "Notebook Retrieval Enabled",
+              "type": "boolean"
+            },
+            "notebook_retrieval_level": {
+              "default": "standard",
+              "enum": [
+                "light",
+                "standard",
+                "deep"
+              ],
+              "title": "Notebook Retrieval Level",
+              "type": "string"
+            },
+            "page_range": {
+              "default": "auto",
+              "enum": [
+                "auto",
+                "compact",
+                "standard",
+                "detailed"
+              ],
+              "title": "Page Range",
+              "type": "string"
+            },
+            "preset_id": {
+              "default": "engineering_blueprint",
+              "title": "Preset Id",
+              "type": "string"
+            },
+            "target_pages": {
+              "anyOf": [
+                {
+                  "maximum": 30.0,
+                  "minimum": 3.0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Target Pages"
+            },
+            "visual_style": {
+              "default": "",
+              "title": "Visual Style",
+              "type": "string"
+            },
+            "with_notes": {
+              "default": true,
+              "title": "With Notes",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "answer_id"
+          ],
+          "title": "PresentationCreateFromAnswerRequest",
+          "type": "object"
+        },
+        "PresentationDetail": {
+          "properties": {
+            "activity_log": {
+              "items": {
+                "$ref": "#/components/schemas/PresentationActivityItem"
+              },
+              "title": "Activity Log",
+              "type": "array"
+            },
+            "answer_id": {
+              "title": "Answer Id",
+              "type": "string"
+            },
+            "completed_pages": {
+              "title": "Completed Pages",
+              "type": "integer"
+            },
+            "created_at": {
+              "title": "Created At",
+              "type": "string"
+            },
+            "download_ready": {
+              "default": false,
+              "title": "Download Ready",
+              "type": "boolean"
+            },
+            "error_code": {
+              "default": "",
+              "title": "Error Code",
+              "type": "string"
+            },
+            "id": {
+              "title": "Id",
+              "type": "string"
+            },
+            "notebook_id": {
+              "title": "Notebook Id",
+              "type": "string"
+            },
+            "outline": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/PresentationOutline"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "pptx_filename": {
+              "default": "",
+              "title": "Pptx Filename",
+              "type": "string"
+            },
+            "revision_notice": {
+              "default": "",
+              "title": "Revision Notice",
+              "type": "string"
+            },
+            "run_started_at": {
+              "default": "",
+              "title": "Run Started At",
+              "type": "string"
+            },
+            "slides": {
+              "items": {
+                "$ref": "#/components/schemas/PresentationSlidePreview"
+              },
+              "title": "Slides",
+              "type": "array"
+            },
+            "source_materials": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/PresentationSourceMaterials"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "stage": {
+              "title": "Stage",
+              "type": "string"
+            },
+            "status": {
+              "enum": [
+                "planning",
+                "outline_ready",
+                "generating",
+                "done",
+                "failed",
+                "cancelled"
+              ],
+              "title": "Status",
+              "type": "string"
+            },
+            "style_config": {
+              "$ref": "#/components/schemas/PresentationStyleConfig"
+            },
+            "title": {
+              "title": "Title",
+              "type": "string"
+            },
+            "total_pages": {
+              "title": "Total Pages",
+              "type": "integer"
+            },
+            "updated_at": {
+              "title": "Updated At",
+              "type": "string"
+            },
+            "user_message": {
+              "default": "",
+              "title": "User Message",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "notebook_id",
+            "answer_id",
+            "title",
+            "status",
+            "stage",
+            "completed_pages",
+            "total_pages",
+            "style_config",
+            "created_at",
+            "updated_at"
+          ],
+          "title": "PresentationDetail",
+          "type": "object"
+        },
+        "PresentationModeOption": {
+          "properties": {
+            "description": {
+              "title": "Description",
+              "type": "string"
+            },
+            "id": {
+              "title": "Id",
+              "type": "string"
+            },
+            "name": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "description"
+          ],
+          "title": "PresentationModeOption",
+          "type": "object"
+        },
+        "PresentationOutline": {
+          "properties": {
+            "palette": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "title": "Palette",
+              "type": "object"
+            },
+            "slides": {
+              "items": {
+                "$ref": "#/components/schemas/PresentationSlideOutline"
+              },
+              "minItems": 1,
+              "title": "Slides",
+              "type": "array"
+            },
+            "subtitle": {
+              "default": "",
+              "maxLength": 200,
+              "title": "Subtitle",
+              "type": "string"
+            },
+            "title": {
+              "maxLength": 120,
+              "minLength": 1,
+              "title": "Title",
+              "type": "string"
+            }
+          },
+          "required": [
+            "title",
+            "slides"
+          ],
+          "title": "PresentationOutline",
+          "type": "object"
+        },
+        "PresentationOutlineUpdateRequest": {
+          "properties": {
+            "slides": {
+              "items": {
+                "$ref": "#/components/schemas/PresentationSlideOutline"
+              },
+              "minItems": 1,
+              "title": "Slides",
+              "type": "array"
+            },
+            "subtitle": {
+              "default": "",
+              "maxLength": 200,
+              "title": "Subtitle",
+              "type": "string"
+            },
+            "title": {
+              "maxLength": 120,
+              "minLength": 1,
+              "title": "Title",
+              "type": "string"
+            }
+          },
+          "required": [
+            "title",
+            "slides"
+          ],
+          "title": "PresentationOutlineUpdateRequest",
+          "type": "object"
+        },
+        "PresentationRetrievalLevelOption": {
+          "properties": {
+            "description": {
+              "title": "Description",
+              "type": "string"
+            },
+            "id": {
+              "enum": [
+                "light",
+                "standard",
+                "deep"
+              ],
+              "title": "Id",
+              "type": "string"
+            },
+            "max_images": {
+              "title": "Max Images",
+              "type": "integer"
+            },
+            "max_searches": {
+              "title": "Max Searches",
+              "type": "integer"
+            },
+            "name": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "description",
+            "max_searches",
+            "max_images"
+          ],
+          "title": "PresentationRetrievalLevelOption",
+          "type": "object"
+        },
+        "PresentationSlideOutline": {
+          "properties": {
+            "image_refs": {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 4,
+              "title": "Image Refs",
+              "type": "array"
+            },
+            "key_points": {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 8,
+              "title": "Key Points",
+              "type": "array"
+            },
+            "page_number": {
+              "minimum": 1.0,
+              "title": "Page Number",
+              "type": "integer"
+            },
+            "role": {
+              "default": "content",
+              "enum": [
+                "cover",
+                "toc",
+                "section",
+                "content",
+                "ending"
+              ],
+              "title": "Role",
+              "type": "string"
+            },
+            "slide_id": {
+              "default": "",
+              "maxLength": 64,
+              "title": "Slide Id",
+              "type": "string"
+            },
+            "speaker_notes": {
+              "default": "",
+              "maxLength": 2000,
+              "title": "Speaker Notes",
+              "type": "string"
+            },
+            "title": {
+              "maxLength": 120,
+              "minLength": 1,
+              "title": "Title",
+              "type": "string"
+            },
+            "visual_notes": {
+              "default": "",
+              "maxLength": 500,
+              "title": "Visual Notes",
+              "type": "string"
+            }
+          },
+          "required": [
+            "page_number",
+            "title"
+          ],
+          "title": "PresentationSlideOutline",
+          "type": "object"
+        },
+        "PresentationSlidePreview": {
+          "properties": {
+            "can_revert": {
+              "default": false,
+              "title": "Can Revert",
+              "type": "boolean"
+            },
+            "has_preview": {
+              "title": "Has Preview",
+              "type": "boolean"
+            },
+            "page_number": {
+              "title": "Page Number",
+              "type": "integer"
+            },
+            "revision": {
+              "default": 0,
+              "title": "Revision",
+              "type": "integer"
+            },
+            "role": {
+              "title": "Role",
+              "type": "string"
+            },
+            "speaker_notes": {
+              "title": "Speaker Notes",
+              "type": "string"
+            },
+            "title": {
+              "title": "Title",
+              "type": "string"
+            }
+          },
+          "required": [
+            "page_number",
+            "title",
+            "role",
+            "speaker_notes",
+            "has_preview"
+          ],
+          "title": "PresentationSlidePreview",
+          "type": "object"
+        },
+        "PresentationSlideReviseRequest": {
+          "properties": {
+            "instruction": {
+              "maxLength": 1000,
+              "minLength": 1,
+              "title": "Instruction",
+              "type": "string"
+            },
+            "supplement_from_notebook": {
+              "default": false,
+              "title": "Supplement From Notebook",
+              "type": "boolean"
+            },
+            "supplement_query": {
+              "default": "",
+              "maxLength": 300,
+              "title": "Supplement Query",
+              "type": "string"
+            }
+          },
+          "required": [
+            "instruction"
+          ],
+          "title": "PresentationSlideReviseRequest",
+          "type": "object"
+        },
+        "PresentationSourceCitation": {
+          "properties": {
+            "element_id": {
+              "default": "",
+              "title": "Element Id",
+              "type": "string"
+            },
+            "label": {
+              "default": "",
+              "title": "Label",
+              "type": "string"
+            },
+            "location_label": {
+              "default": "",
+              "title": "Location Label",
+              "type": "string"
+            },
+            "quoted_span": {
+              "default": "",
+              "title": "Quoted Span",
+              "type": "string"
+            },
+            "source_file_name": {
+              "default": "",
+              "title": "Source File Name",
+              "type": "string"
+            },
+            "source_id": {
+              "default": "",
+              "title": "Source Id",
+              "type": "string"
+            }
+          },
+          "title": "PresentationSourceCitation",
+          "type": "object"
+        },
+        "PresentationSourceMaterials": {
+          "properties": {
+            "answer": {
+              "default": "",
+              "title": "Answer",
+              "type": "string"
+            },
+            "citations": {
+              "items": {
+                "$ref": "#/components/schemas/PresentationSourceCitation"
+              },
+              "title": "Citations",
+              "type": "array"
+            },
+            "image_count": {
+              "default": 0,
+              "title": "Image Count",
+              "type": "integer"
+            },
+            "kind": {
+              "const": "answer",
+              "default": "answer",
+              "title": "Kind",
+              "type": "string"
+            },
+            "question": {
+              "default": "",
+              "title": "Question",
+              "type": "string"
+            }
+          },
+          "title": "PresentationSourceMaterials",
+          "type": "object"
+        },
+        "PresentationStyleConfig": {
+          "properties": {
+            "canvas_format": {
+              "enum": [
+                "ppt169",
+                "ppt43"
+              ],
+              "title": "Canvas Format",
+              "type": "string"
+            },
+            "custom_instructions": {
+              "default": "",
+              "title": "Custom Instructions",
+              "type": "string"
+            },
+            "generation_flow": {
+              "enum": [
+                "direct",
+                "outline_first"
+              ],
+              "title": "Generation Flow",
+              "type": "string"
+            },
+            "mode": {
+              "title": "Mode",
+              "type": "string"
+            },
+            "native_charts_and_tables": {
+              "title": "Native Charts And Tables",
+              "type": "boolean"
+            },
+            "notebook_retrieval_enabled": {
+              "default": true,
+              "title": "Notebook Retrieval Enabled",
+              "type": "boolean"
+            },
+            "notebook_retrieval_level": {
+              "default": "standard",
+              "enum": [
+                "light",
+                "standard",
+                "deep"
+              ],
+              "title": "Notebook Retrieval Level",
+              "type": "string"
+            },
+            "page_range": {
+              "enum": [
+                "auto",
+                "compact",
+                "standard",
+                "detailed"
+              ],
+              "title": "Page Range",
+              "type": "string"
+            },
+            "preset_id": {
+              "title": "Preset Id",
+              "type": "string"
+            },
+            "target_pages": {
+              "anyOf": [
+                {
+                  "maximum": 30.0,
+                  "minimum": 3.0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Target Pages"
+            },
+            "visual_style": {
+              "title": "Visual Style",
+              "type": "string"
+            },
+            "with_notes": {
+              "title": "With Notes",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "preset_id",
+            "visual_style",
+            "mode",
+            "page_range",
+            "canvas_format",
+            "generation_flow",
+            "with_notes",
+            "native_charts_and_tables"
+          ],
+          "title": "PresentationStyleConfig",
+          "type": "object"
+        },
+        "PresentationStylePreset": {
+          "properties": {
+            "description": {
+              "title": "Description",
+              "type": "string"
+            },
+            "id": {
+              "title": "Id",
+              "type": "string"
+            },
+            "mode": {
+              "title": "Mode",
+              "type": "string"
+            },
+            "name": {
+              "title": "Name",
+              "type": "string"
+            },
+            "recommended_page_range": {
+              "title": "Recommended Page Range",
+              "type": "string"
+            },
+            "visual_style": {
+              "title": "Visual Style",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "description",
+            "visual_style",
+            "mode",
+            "recommended_page_range"
+          ],
+          "title": "PresentationStylePreset",
+          "type": "object"
+        },
+        "PresentationSummary": {
+          "properties": {
+            "answer_id": {
+              "title": "Answer Id",
+              "type": "string"
+            },
+            "completed_pages": {
+              "title": "Completed Pages",
+              "type": "integer"
+            },
+            "created_at": {
+              "title": "Created At",
+              "type": "string"
+            },
+            "download_ready": {
+              "default": false,
+              "title": "Download Ready",
+              "type": "boolean"
+            },
+            "error_code": {
+              "default": "",
+              "title": "Error Code",
+              "type": "string"
+            },
+            "id": {
+              "title": "Id",
+              "type": "string"
+            },
+            "notebook_id": {
+              "title": "Notebook Id",
+              "type": "string"
+            },
+            "outline": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/PresentationOutline"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "pptx_filename": {
+              "default": "",
+              "title": "Pptx Filename",
+              "type": "string"
+            },
+            "revision_notice": {
+              "default": "",
+              "title": "Revision Notice",
+              "type": "string"
+            },
+            "run_started_at": {
+              "default": "",
+              "title": "Run Started At",
+              "type": "string"
+            },
+            "slides": {
+              "items": {
+                "$ref": "#/components/schemas/PresentationSlidePreview"
+              },
+              "title": "Slides",
+              "type": "array"
+            },
+            "stage": {
+              "title": "Stage",
+              "type": "string"
+            },
+            "status": {
+              "enum": [
+                "planning",
+                "outline_ready",
+                "generating",
+                "done",
+                "failed",
+                "cancelled"
+              ],
+              "title": "Status",
+              "type": "string"
+            },
+            "style_config": {
+              "$ref": "#/components/schemas/PresentationStyleConfig"
+            },
+            "title": {
+              "title": "Title",
+              "type": "string"
+            },
+            "total_pages": {
+              "title": "Total Pages",
+              "type": "integer"
+            },
+            "updated_at": {
+              "title": "Updated At",
+              "type": "string"
+            },
+            "user_message": {
+              "default": "",
+              "title": "User Message",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "notebook_id",
+            "answer_id",
+            "title",
+            "status",
+            "stage",
+            "completed_pages",
+            "total_pages",
+            "style_config",
+            "created_at",
+            "updated_at"
+          ],
+          "title": "PresentationSummary",
+          "type": "object"
+        },
+        "PresentationVisualStyleOption": {
+          "properties": {
+            "description": {
+              "title": "Description",
+              "type": "string"
+            },
+            "group": {
+              "title": "Group",
+              "type": "string"
+            },
+            "id": {
+              "title": "Id",
+              "type": "string"
+            },
+            "name": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "group",
+            "description"
+          ],
+          "title": "PresentationVisualStyleOption",
+          "type": "object"
+        },
         "PromoteRequest": {
           "description": "POST .../promote 的可选请求体(知识对象晋升 + Memory 晋升共用)。挂载了\n多个公共知识库时必须显式指定 target_base_id,否则服务层拒绝(400)。",
           "properties": {
@@ -28790,6 +29744,698 @@
           "summary": "Backfill Paper Metadata"
         }
       },
+      "/api/notebooks/{notebook_id}/presentations": {
+        "get": {
+          "operationId": "list_presentations_api_notebooks__notebook_id__presentations_get",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "notebook_id",
+              "required": true,
+              "schema": {
+                "title": "Notebook Id",
+                "type": "string"
+              }
+            },
+            {
+              "in": "query",
+              "name": "answer_id",
+              "required": false,
+              "schema": {
+                "default": "",
+                "title": "Answer Id",
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "items": {
+                      "$ref": "#/components/schemas/PresentationSummary"
+                    },
+                    "title": "Response List Presentations Api Notebooks  Notebook Id  Presentations Get",
+                    "type": "array"
+                  }
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "summary": "List Presentations"
+        }
+      },
+      "/api/notebooks/{notebook_id}/presentations/from-answer": {
+        "post": {
+          "operationId": "start_presentation_api_notebooks__notebook_id__presentations_from_answer_post",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "notebook_id",
+              "required": true,
+              "schema": {
+                "title": "Notebook Id",
+                "type": "string"
+              }
+            }
+          ],
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresentationCreateFromAnswerRequest"
+                }
+              }
+            },
+            "required": true
+          },
+          "responses": {
+            "202": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/PresentationDetail"
+                  }
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "summary": "Start Presentation"
+        }
+      },
+      "/api/notebooks/{notebook_id}/presentations/{presentation_id}": {
+        "delete": {
+          "operationId": "delete_presentation_api_notebooks__notebook_id__presentations__presentation_id__delete",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "notebook_id",
+              "required": true,
+              "schema": {
+                "title": "Notebook Id",
+                "type": "string"
+              }
+            },
+            {
+              "in": "path",
+              "name": "presentation_id",
+              "required": true,
+              "schema": {
+                "title": "Presentation Id",
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "204": {
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "summary": "Delete Presentation"
+        },
+        "get": {
+          "operationId": "get_presentation_api_notebooks__notebook_id__presentations__presentation_id__get",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "notebook_id",
+              "required": true,
+              "schema": {
+                "title": "Notebook Id",
+                "type": "string"
+              }
+            },
+            {
+              "in": "path",
+              "name": "presentation_id",
+              "required": true,
+              "schema": {
+                "title": "Presentation Id",
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/PresentationDetail"
+                  }
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "summary": "Get Presentation"
+        }
+      },
+      "/api/notebooks/{notebook_id}/presentations/{presentation_id}/cancel": {
+        "post": {
+          "operationId": "cancel_presentation_api_notebooks__notebook_id__presentations__presentation_id__cancel_post",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "notebook_id",
+              "required": true,
+              "schema": {
+                "title": "Notebook Id",
+                "type": "string"
+              }
+            },
+            {
+              "in": "path",
+              "name": "presentation_id",
+              "required": true,
+              "schema": {
+                "title": "Presentation Id",
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/PresentationDetail"
+                  }
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "summary": "Cancel Presentation"
+        }
+      },
+      "/api/notebooks/{notebook_id}/presentations/{presentation_id}/confirm-outline": {
+        "post": {
+          "operationId": "confirm_presentation_outline_api_notebooks__notebook_id__presentations__presentation_id__confirm_outline_post",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "notebook_id",
+              "required": true,
+              "schema": {
+                "title": "Notebook Id",
+                "type": "string"
+              }
+            },
+            {
+              "in": "path",
+              "name": "presentation_id",
+              "required": true,
+              "schema": {
+                "title": "Presentation Id",
+                "type": "string"
+              }
+            }
+          ],
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresentationOutlineUpdateRequest"
+                }
+              }
+            },
+            "required": true
+          },
+          "responses": {
+            "202": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/PresentationDetail"
+                  }
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "summary": "Confirm Presentation Outline"
+        }
+      },
+      "/api/notebooks/{notebook_id}/presentations/{presentation_id}/download": {
+        "get": {
+          "operationId": "download_presentation_api_notebooks__notebook_id__presentations__presentation_id__download_get",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "notebook_id",
+              "required": true,
+              "schema": {
+                "title": "Notebook Id",
+                "type": "string"
+              }
+            },
+            {
+              "in": "path",
+              "name": "presentation_id",
+              "required": true,
+              "schema": {
+                "title": "Presentation Id",
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/vnd.openxmlformats-officedocument.presentationml.presentation": {}
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "summary": "Download Presentation"
+        }
+      },
+      "/api/notebooks/{notebook_id}/presentations/{presentation_id}/framework": {
+        "post": {
+          "operationId": "update_presentation_framework_api_notebooks__notebook_id__presentations__presentation_id__framework_post",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "notebook_id",
+              "required": true,
+              "schema": {
+                "title": "Notebook Id",
+                "type": "string"
+              }
+            },
+            {
+              "in": "path",
+              "name": "presentation_id",
+              "required": true,
+              "schema": {
+                "title": "Presentation Id",
+                "type": "string"
+              }
+            }
+          ],
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "canvas_format": {
+                      "default": "",
+                      "enum": [
+                        "",
+                        "ppt169",
+                        "ppt43"
+                      ],
+                      "title": "Canvas Format",
+                      "type": "string"
+                    },
+                    "mode": {
+                      "default": "",
+                      "title": "Mode",
+                      "type": "string"
+                    },
+                    "slides": {
+                      "items": {
+                        "$ref": "#/components/schemas/PresentationSlideOutline"
+                      },
+                      "minItems": 1,
+                      "title": "Slides",
+                      "type": "array"
+                    },
+                    "subtitle": {
+                      "default": "",
+                      "maxLength": 200,
+                      "title": "Subtitle",
+                      "type": "string"
+                    },
+                    "supplement_from_notebook": {
+                      "default": false,
+                      "title": "Supplement From Notebook",
+                      "type": "boolean"
+                    },
+                    "title": {
+                      "maxLength": 120,
+                      "minLength": 1,
+                      "title": "Title",
+                      "type": "string"
+                    },
+                    "visual_style": {
+                      "default": "",
+                      "title": "Visual Style",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "title",
+                    "slides"
+                  ],
+                  "title": "PresentationFrameworkUpdateRequest",
+                  "type": "object"
+                }
+              }
+            },
+            "required": true
+          },
+          "responses": {
+            "202": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/PresentationDetail"
+                  }
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "properties": {
+                      "detail": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "detail"
+                    ],
+                    "type": "object"
+                  }
+                }
+              },
+              "description": "Invalid presentation framework",
+              "headers": {
+                "X-User-Message": {
+                  "schema": {
+                    "enum": [
+                      "1"
+                    ],
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "summary": "Update Presentation Framework"
+        }
+      },
+      "/api/notebooks/{notebook_id}/presentations/{presentation_id}/retry": {
+        "post": {
+          "operationId": "retry_presentation_api_notebooks__notebook_id__presentations__presentation_id__retry_post",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "notebook_id",
+              "required": true,
+              "schema": {
+                "title": "Notebook Id",
+                "type": "string"
+              }
+            },
+            {
+              "in": "path",
+              "name": "presentation_id",
+              "required": true,
+              "schema": {
+                "title": "Presentation Id",
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "202": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/PresentationDetail"
+                  }
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "summary": "Retry Presentation"
+        }
+      },
+      "/api/notebooks/{notebook_id}/presentations/{presentation_id}/slides/{page_number}/preview": {
+        "get": {
+          "operationId": "preview_presentation_slide_api_notebooks__notebook_id__presentations__presentation_id__slides__page_number__preview_get",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "notebook_id",
+              "required": true,
+              "schema": {
+                "title": "Notebook Id",
+                "type": "string"
+              }
+            },
+            {
+              "in": "path",
+              "name": "presentation_id",
+              "required": true,
+              "schema": {
+                "title": "Presentation Id",
+                "type": "string"
+              }
+            },
+            {
+              "in": "path",
+              "name": "page_number",
+              "required": true,
+              "schema": {
+                "title": "Page Number",
+                "type": "integer"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "image/svg+xml": {}
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "summary": "Preview Presentation Slide"
+        }
+      },
+      "/api/notebooks/{notebook_id}/presentations/{presentation_id}/slides/{page_number}/revert": {
+        "post": {
+          "operationId": "revert_presentation_slide_api_notebooks__notebook_id__presentations__presentation_id__slides__page_number__revert_post",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "notebook_id",
+              "required": true,
+              "schema": {
+                "title": "Notebook Id",
+                "type": "string"
+              }
+            },
+            {
+              "in": "path",
+              "name": "presentation_id",
+              "required": true,
+              "schema": {
+                "title": "Presentation Id",
+                "type": "string"
+              }
+            },
+            {
+              "in": "path",
+              "name": "page_number",
+              "required": true,
+              "schema": {
+                "title": "Page Number",
+                "type": "integer"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/PresentationDetail"
+                  }
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "summary": "Revert Presentation Slide"
+        }
+      },
+      "/api/notebooks/{notebook_id}/presentations/{presentation_id}/slides/{page_number}/revise": {
+        "post": {
+          "operationId": "revise_presentation_slide_api_notebooks__notebook_id__presentations__presentation_id__slides__page_number__revise_post",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "notebook_id",
+              "required": true,
+              "schema": {
+                "title": "Notebook Id",
+                "type": "string"
+              }
+            },
+            {
+              "in": "path",
+              "name": "presentation_id",
+              "required": true,
+              "schema": {
+                "title": "Presentation Id",
+                "type": "string"
+              }
+            },
+            {
+              "in": "path",
+              "name": "page_number",
+              "required": true,
+              "schema": {
+                "title": "Page Number",
+                "type": "integer"
+              }
+            }
+          ],
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresentationSlideReviseRequest"
+                }
+              }
+            },
+            "required": true
+          },
+          "responses": {
+            "202": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/PresentationDetail"
+                  }
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "summary": "Revise Presentation Slide"
+        }
+      },
       "/api/notebooks/{notebook_id}/pulse": {
         "post": {
           "operationId": "pulse_api_notebooks__notebook_id__pulse_post",
@@ -32070,6 +33716,24 @@
             }
           },
           "summary": "Update Object Schema"
+        }
+      },
+      "/api/presentations/catalog": {
+        "get": {
+          "operationId": "get_presentation_catalog_api_presentations_catalog_get",
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/PresentationCatalogResponse"
+                  }
+                }
+              },
+              "description": "Successful Response"
+            }
+          },
+          "summary": "Get Presentation Catalog"
         }
       },
       "/api/promotion-queue": {

@@ -218,6 +218,9 @@ import { FloatingModalCard } from "./floating-modal-card";
 import { ImagePreviewModal } from "./image-preview-modal";
 import { ConversationShareModal } from "./conversation-share-modal";
 import { notebookConversationShareApi } from "./conversation-share-api";
+import { PresentationModal } from "../features/presentations/presentation-modal";
+import { PresentationWorkspace } from "../features/presentations/presentation-workspace";
+import { fetchPresentationCatalog } from "../features/presentations/presentation-api";
 import {
   CommandCatalogReview,
   CommandCatalogSection,
@@ -933,7 +936,33 @@ export default function Home() {
   const [sharingSession, setSharingSession] = useState<
     { id: string; title: string; throughAnswerId: string } | null
   >(null);
+  const [presentationTarget, setPresentationTarget] = useState<{
+    answerId: string; question: string;
+  } | null>(null);
+  const [selectedPresentationId, setSelectedPresentationId] = useState<string | null>(null);
   const [chatMode, setChatMode] = useState<ChatMode>("ask");
+  const presentationActorId = currentUser?.id;
+  const [presentationPermissionUserId, setPresentationPermissionUserId] = useState<string | null>(null);
+  const [presentationAccessRevision, setPresentationAccessRevision] = useState(0);
+  const canUsePresentations = Boolean(presentationActorId && presentationPermissionUserId === presentationActorId);
+  const canUsePresentationsRef = useRef(canUsePresentations);
+  canUsePresentationsRef.current = canUsePresentations;
+  const viewingGroups = outerView === "groups";
+  useEffect(() => {
+    if (!presentationActorId) {
+      setPresentationPermissionUserId(null);
+      return;
+    }
+    const controller = new AbortController();
+    fetchPresentationCatalog(controller.signal).then((catalog) => {
+      if (!controller.signal.aborted) {
+        setPresentationPermissionUserId(catalog.permitted === false ? null : presentationActorId);
+      }
+    }).catch(() => {
+      if (!controller.signal.aborted) setPresentationPermissionUserId(null);
+    });
+    return () => controller.abort();
+  }, [presentationActorId, presentationAccessRevision, viewingGroups]);
   // Promotion queue modal (Track F governance) 的状态与写入住在 use-promotion-queue.ts；
   // 关系审核队列同理住在 use-edge-review-queue.ts。两个 owner 在 rootModals 组合好之后
   // 接线（见下方 promotionQueue / edgeReview）。
@@ -1096,6 +1125,11 @@ export default function Home() {
     sourceId: sourceDetail?.id ?? null,
     onClosed: handleRootModalClosed,
   });
+  useEffect(() => {
+    if (canUsePresentations) return;
+    if (chatMode === "presentations") setChatMode("ask");
+    if (presentationTarget) rootModals.requestClose("presentation", "button");
+  }, [canUsePresentations, chatMode, presentationTarget, rootModals]);
   // 文档数量上限:管理员豁免(写路径 owner-only ⇒ 当前用户即 owner);document_limit
   // 只在 getNotebook 详情里是真值(列表投影是 0 哨兵),故 0/缺失当「未知」不门控。
   // 计数用 notebookDocumentCount(不受来源搜索过滤影响、不含收录来源的文档数),不用 sourcesTotal
@@ -1215,7 +1249,12 @@ export default function Home() {
   // 退出共享共用同一条收口。
   const pending = usePendingActions(Boolean(authChecked && currentUser), () => {
     notebookCollection.refreshAfterAccessChange().catch(reportError);
+    setPresentationAccessRevision((revision) => revision + 1);
   });
+  const pendingSnapshot = useMemo(() => canUsePresentations ? pending.snapshot : {
+    ...pending.snapshot,
+    items: pending.snapshot.items.filter((item) => item.type !== "presentation"),
+  }, [canUsePresentations, pending.snapshot]);
   // 删除通知数据:铃铛里的删除通知集合一变(推送)、或笔记本列表的条数一变
   // (删除 / 撤销之后的刷新),就重新拉取一次。
   const deletionNoticeKey = pending.snapshot.items
@@ -2521,6 +2560,7 @@ export default function Home() {
   // 收起来源栏后,问答页把空出来的左栏让给平铺的历史会话(「历史」弹窗随之退场)。
   // 窄屏(≤760px)本来就不支持收起来源栏,那里仍用弹窗。
   const wideWorkspace = useMediaQuery("(min-width: 761px)");
+  const showSources = chatMode !== "presentations";
   const sessionSidebar = chatMode === "ask" && sourcesCollapsed && wideWorkspace;
   const sessionSidebarMorph = useSessionSidebarMorph(sessionSidebar);
   const sourceSidebar = useSourceSidebar({
@@ -3101,6 +3141,7 @@ export default function Home() {
     // 新笔记本的请求（422），或反过来悄悄沿用旧的排除项。
     setBaseScopeSelection(defaultBaseScopeSelection());
     setBackfillingMeta(Boolean(notebook.paper_meta_backfilling));
+    setSelectedPresentationId(null);
     setChatMode("ask");
     setOuterView("notebooks");
     return { ...owner, notebook };
@@ -3243,6 +3284,16 @@ export default function Home() {
       if (conversationId) setGlobalAskRequest((prev) => ({ conversationId, jobId, nonce: (prev?.nonce ?? 0) + 1 }));
       return;
     }
+    if (item.type === "presentation") {
+      const { notebook_id: notebookId, presentation_id: presentationId } = item;
+      if (!canUsePresentations || !notebookId || !presentationId) return;
+      if (rootModals.captureWorkspaceOwner()?.notebookId !== notebookId
+        && !await openNotebook(notebookId, "push", undefined, { coalesce: false })) return;
+      if (!canUsePresentationsRef.current) return;
+      switchChatMode("presentations");
+      setSelectedPresentationId(presentationId);
+      return;
+    }
     // coalesce:false —— 待办项的目的地是报告/治理/索引里的某个具体位置,不是「再点一次
     // 同一张卡片」。被合并掉会静默丢弃这次深链意图,用户停在原视图。
     // 不改用 intent:不同待办项(report_outline/governance/index)可能指向同一本库、
@@ -3295,6 +3346,7 @@ export default function Home() {
     activeNotebookIdRef.current = null;
     setCurrentNotebookId(null);
     setCurrentNotebook(null);
+    setSelectedPresentationId(null);
     titleSaveOperationRef.current = null;
     setTitleSaveInFlight(false);
     setBaseScopeSelection(defaultBaseScopeSelection());
@@ -4756,6 +4808,9 @@ export default function Home() {
       case "conversation-share":
         setSharingSession(null);
         return;
+      case "presentation":
+        setPresentationTarget(null);
+        return;
       case "analytics":
         clearAnalyticsData();
         return;
@@ -4837,6 +4892,20 @@ export default function Home() {
     }
   }
 
+  function openPresentation(answerId: string, question = "") {
+    if (!canUsePresentations) return;
+    const owner = rootModals.captureWorkspaceOwner();
+    if (owner && owner.notebookId === currentNotebookId && answerId && rootModals.open("presentation", owner)) {
+      setPresentationTarget({ answerId, question });
+    }
+  }
+
+  function openPresentationFromModal(presentationId: string) {
+    if (!canUsePresentationsRef.current || !rootModals.requestClose("presentation", "button")) return;
+    switchChatMode("presentations");
+    setSelectedPresentationId(presentationId);
+  }
+
   // 头像菜单「高级模式」开关：调 PATCH /me/ui-mode 切换，成功后用返回的完整用户
   // 档案覆盖本地态(normalizeUiMode 已在 auth.ts 里做过，这里不必再判)；失败保持
   // 原态不切、走既有 toast 错误通道——绝不能让界面显示的开关态与服务端不一致。
@@ -4855,6 +4924,7 @@ export default function Home() {
     workspaceEpochRef.current += 1;
     invalidateNotebookOpenGuard();
     leaveActorOwners();
+    setSelectedPresentationId(null);
     titleSaveOperationRef.current = null;
     setTitleSaveInFlight(false);
     sourceLibrary.beginTransition();
@@ -5193,7 +5263,7 @@ export default function Home() {
               hasNotices: notebookDeletions.state.items.length > 0 || notebookDeletions.state.status === "unavailable",
               onOpen: () => { focusDeletion(""); notebookDeletions.reload(); },
             }}
-            snapshot={pending.snapshot}
+            snapshot={pendingSnapshot}
             doneItems={pending.doneItems}
             userId={currentUser?.id}
             checkup={(() => {
@@ -5422,7 +5492,10 @@ export default function Home() {
           initialGroupId={groupNavigation.groupId}
           initialTab={groupNavigation.tab}
           onBack={showCollection}
-          onChanged={() => { notebookCollection.refreshAfterAccessChange().catch(reportError); }}
+          onChanged={() => {
+            notebookCollection.refreshAfterAccessChange().catch(reportError);
+            setPresentationAccessRevision((revision) => revision + 1);
+          }}
           // 群组页与集合页同权的忙碌反馈。
           openingNotebookId={openingNotebookId}
           onOpenNotebook={(notebookId) => { void openNotebook(notebookId); }}
@@ -5572,8 +5645,8 @@ export default function Home() {
           </section>
 
           <CollabBar key={`${currentUser?.id}:${currentNotebook.id}`} view={collabPulse.view} onRefresh={collabPulse.refreshPending} notebookId={currentNotebook.id} canReadActivity={currentNotebook.access !== "reader" || Boolean(currentNotebook.can_manage_content)} sessionSignal={memorySessionAbortRef.current.signal} />
-          <section className={`workspace-grid${sourcesCollapsed ? " sources-collapsed" : ""}${sessionSidebar ? " has-session-sidebar" : ""}${sourceSidebar.dragging ? " sources-resizing" : ""}`} style={sourceSidebar.style}>
-            <aside className="workspace-panel sources-panel" ref={sourceSidebar.panelRef} inert={sourcesCollapsed && wideWorkspace || undefined}>
+          <section className={`workspace-grid${!showSources ? " workspace--full-width" : sourcesCollapsed ? " sources-collapsed" : ""}${sessionSidebar ? " has-session-sidebar" : ""}${sourceSidebar.dragging ? " sources-resizing" : ""}`} style={sourceSidebar.style}>
+            {showSources && <aside className="workspace-panel sources-panel" ref={sourceSidebar.panelRef} inert={sourcesCollapsed && wideWorkspace || undefined}>
               {wideWorkspace && !sourcesCollapsed && <div className="sources-resize-handle" {...sourceSidebar.resizeProps} />}
               <div className="workspace-panel-header">
                 <h2>Source Stack</h2>
@@ -5938,9 +6011,9 @@ export default function Home() {
                   onSearchFocused={() => setSourceSearchFocusRequested(false)}
                 />
               </div>
-            </aside>
+            </aside>}
 
-            {sourceSidebar.ghost && <div ref={sourceSidebar.ghostRef} className="source-sidebar-ghost" aria-hidden="true" style={sourceSidebar.ghost}><strong>来源</strong></div>}
+            {showSources && sourceSidebar.ghost && <div ref={sourceSidebar.ghostRef} className="source-sidebar-ghost" aria-hidden="true" style={sourceSidebar.ghost}><strong>来源</strong></div>}
 
             {sessionSidebar && (
               <aside className="workspace-panel ask-session-sidebar" aria-label="历史会话" ref={sessionSidebarMorph.sidebarRef}>
@@ -5985,7 +6058,7 @@ export default function Home() {
               </div>
             )}
 
-            {sourcesCollapsed && !sessionSidebar && (
+            {showSources && sourcesCollapsed && !sessionSidebar && (
               <button
                 type="button"
                 className="sources-reveal-rail sources-restore-button"
@@ -6001,8 +6074,9 @@ export default function Home() {
               <div className="workspace-panel-header">
                 <div className="chat-tabs">
                   {CHAT_MODES.filter(([mode]) =>
-                    mode !== "circuits" ||
-                    supportsCanvasCircuitLibraries(workspaceExtensions.projection?.extensions),
+                    (mode !== "presentations" || canUsePresentations) &&
+                    (mode !== "circuits" ||
+                      supportsCanvasCircuitLibraries(workspaceExtensions.projection?.extensions)),
                   ).map(([mode, label]) => (
                     <button
                       key={mode}
@@ -6096,6 +6170,7 @@ export default function Home() {
                         <ChatAnswer answeredAt={turn.response.answered_at}>
                           <AnswerView
                             answer={turn.response}
+                            question={turn.question}
                             feedbackSent={feedbackSent[turn.response.answer_id] ?? ""}
                             onFeedback={(rating) => askSession.submitFeedback(turn.response.answer_id, rating, "").catch(reportError)}
                             onOpenKnowledgeGraph={(objectId, sourceNotebookId) => openKgView(
@@ -6117,6 +6192,8 @@ export default function Home() {
                             buildingScaleIndex={buildingScaleIndex}
                             scaleIndexStatus={scaleIndexStatus}
                             onSaveMemory={openMemorySave}
+                            onCreatePresentation={canUsePresentations && currentNotebookId && conversationId && conversationId === turn.response.conversation_id
+                              ? openPresentation : undefined}
                             // 分享到这条回答为止。会话 id 是弹窗的寻址依据,还没落库的
                             // 新会话(conversationId 为 null)不给按钮——那种情形连
                             // `answer_id` 都还没有,弹窗打开也只能 404。
@@ -6302,6 +6379,17 @@ export default function Home() {
                     onPreviewImage={openAnswerImagePreview}
                     imagePreviewOpen={rootModals.view("answer-image-preview").open}
                     onFollowUp={followUpReport}
+                  />
+                )}
+
+                {canUsePresentations && chatMode === "presentations" && currentNotebookId && !openingNotebookId && (
+                  <PresentationWorkspace
+                    notebookId={currentNotebookId}
+                    selectedPresentationId={selectedPresentationId}
+                    onSelectPresentation={setSelectedPresentationId}
+                    onOpenAsk={() => switchChatMode("ask")}
+                    onReconfigure={openPresentation}
+                    onOpenSource={onOpenSourceElement}
                   />
                 )}
 
@@ -7442,6 +7530,22 @@ export default function Home() {
           onClose={() => rootModals.requestClose("conversation-share", "button")}
           interactive={rootModals.view("conversation-share").topmost}
           zIndex={rootModals.view("conversation-share").zIndex}
+        />
+      )}
+
+      {canUsePresentations && rootModals.view("presentation").open && presentationTarget && currentNotebookId && (
+        <PresentationModal
+          open={rootModals.view("presentation").open}
+          notebookId={currentNotebookId}
+          answerId={presentationTarget.answerId}
+          answerQuestion={presentationTarget.question}
+          onCreated={(detail) => openPresentationFromModal(detail.id)}
+          onOpenWorkspace={openPresentationFromModal}
+          onClose={() => rootModals.requestClose("presentation", "button")}
+          onBackdrop={() => rootModals.requestClose("presentation", "backdrop")}
+          onEscape={() => rootModals.requestClose("presentation", "escape")}
+          interactive={rootModals.view("presentation").topmost}
+          zIndex={rootModals.view("presentation").zIndex}
         />
       )}
 

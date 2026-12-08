@@ -48,6 +48,7 @@ export function doneMessage(
 }
 
 export function itemSig(it: PendingItem): string {
+  if (it.type === "presentation") return `presentation:${it.presentation_id ?? ""}:${it.state ?? ""}`;
   // 删除窗口:按库与截止认身份——撤销后再删一次是一条新通知(新截止),关掉过的旧条目
   // 不会把它压住。
   if (it.type === "notebook_pending_delete") return `pending_delete:${it.notebook_id ?? ""}:${it.delete_after ?? ""}`;
@@ -87,6 +88,28 @@ export function transferLabel(it: PendingItem): string {
   if (it.state === "running") return published ? "已导入，正在补全检索数据" : `${what}进行中`;
   if (it.state === "failed") return published ? "已导入，后台处理没有完成" : `${what}失败`;
   return "导出完成，可以下载";
+}
+
+export function presentationInProgress(it: PendingItem): boolean {
+  return it.type === "presentation" && (it.state === "planning" || it.state === "generating");
+}
+
+export function presentationLabel(it: PendingItem): string {
+  switch (it.state) {
+    case "planning": return "正在规划大纲";
+    case "outline_ready": return "大纲已就绪，请审阅";
+    case "generating": {
+      const stages: Record<string, string> = {
+        drawing: "正在绘制", checking: "正在检查质量", repairing: "正在修正", exporting: "正在导出",
+      };
+      const stage = stages[it.stage ?? ""] ?? "正在生成";
+      const progress = typeof it.progress === "object" ? it.progress : undefined;
+      return `${stage} · ${progress?.done ?? 0} / ${progress?.total ?? 0} 页`;
+    }
+    case "done": return "演示文稿已生成，点击预览或下载";
+    case "failed": return it.user_message || "演示文稿生成失败";
+    default: return "";
+  }
 }
 
 /** 条目行首那枚出处标签:库名;全局问答不属于任何一本库,标成「全局问答」。
@@ -156,7 +179,7 @@ export function pendingView(
   // 完成待下载与失败计。
   const unread =
     visibleItems.filter(
-      (it) => it.type !== "ask" && !transferInProgress(it) && !seenSet.has(itemSig(it)),
+      (it) => it.type !== "ask" && !transferInProgress(it) && !presentationInProgress(it) && !seenSet.has(itemSig(it)),
     ).length +
     done.filter((d) => !seenSet.has(doneSig(d.notebook_id, d.kind))).length;
   return { visibleItems, visibleDone: done, unread };

@@ -2151,6 +2151,30 @@ class Settings(BaseSettings):
     # 没能交给作业的上传文件。下限 600s:比一次下载的往返还短会让刚完成的导出来不及取。
     notebook_transfer_ttl_seconds: int = Field(
         86400, ge=600, le=7 * 86400, validation_alias="NOTEBOOK_TRANSFER_TTL_SECONDS")
+    ppt_allowed_group_name: str = Field("演示文稿权限组", validation_alias="PPT_ALLOWED_GROUP_NAME")
+    ppt_engine_mode: Literal["auto", "harness", "legacy"] = Field("auto", validation_alias="PPT_ENGINE_MODE")
+    ppt_harness_timeout_seconds: float = Field(
+        1200.0, gt=30.0, le=3600.0, validation_alias="PPT_HARNESS_TIMEOUT_SECONDS",
+    )
+    ppt_harness_model: str = Field("", validation_alias="PPT_HARNESS_MODEL")
+    ppt_master_skill_dir: str = Field(
+        "/Users/huzhifeng/workspace/ref/ppt-master/skills/ppt-master",
+        validation_alias="PPT_MASTER_SKILL_DIR",
+    )
+    ppt_master_python_bin: str = Field("", validation_alias="PPT_MASTER_PYTHON_BIN")
+    ppt_master_cli_timeout_seconds: float = Field(
+        180.0, gt=5.0, le=900.0, validation_alias="PPT_MASTER_CLI_TIMEOUT_SECONDS"
+    )
+    ppt_master_max_repair_rounds: int = Field(
+        2, ge=0, le=5, validation_alias="PPT_MASTER_MAX_REPAIR_ROUNDS"
+    )
+    ppt_master_max_slides: int = Field(18, ge=3, le=30, validation_alias="PPT_MASTER_MAX_SLIDES")
+    ppt_master_plan_max_tokens: int = Field(
+        32768, ge=2048, le=131072, validation_alias="PPT_MASTER_PLAN_MAX_TOKENS"
+    )
+    ppt_master_svg_max_tokens: int = Field(
+        32768, ge=2048, le=131072, validation_alias="PPT_MASTER_SVG_MAX_TOKENS"
+    )
     # NoDecode 让 pydantic-settings 不把环境变量当 JSON 解析（否则逗号串会崩），
     # 改由下面的 split_cors_origins(mode="before") 处理逗号分隔；validation_alias
     # 才能真正读到 SILICON_NOTEBOOK_CORS_ORIGINS（v2 下 Field(validation_alias=...) 会被忽略）。

@@ -12,7 +12,7 @@
 //
 //   ① 打开编排的五个函数（openNotebook 与它的四个相位 helper）里**不得直接出现**任何
 //      owner hook 的生命周期调用——它们只能出现在 step 列表里；
-//   ② step 列表确实覆盖全部六个 owner，且每个 owner 至少声明 begin + settle；
+//   ② step 列表覆盖所有参与打开笔记本的 owner，且每个 owner 至少声明 begin + settle；
 //   ③ openNotebook 恰好经 runNotebookTransition 消费这份列表一次；
 //   ④ 编排模块本身是纯逻辑：不 import React、不 import 任何 app 模块。
 //
@@ -54,6 +54,7 @@ const ORCHESTRATION_SCOPES = [
 
 const OWNER_HOOKS = [
   "rootModals",
+  "presentationActivity",
   "workspaceExtensions",
   "sourceLibrary",
   "reportWorkspace",

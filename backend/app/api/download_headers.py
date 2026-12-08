@@ -38,9 +38,10 @@ def attachment_content_disposition(
         "_",
         filename.encode("ascii", "ignore").decode("ascii"),
     ).strip()
-    if not ascii_name or (
-        require_letter and not re.search(r"[A-Za-z]", os.path.splitext(ascii_name)[0])
-    ):
+    # Split the original filename first: an all-non-ASCII stem can leave only
+    # ".pptx" after encoding, which splitext considers an extensionless name.
+    ascii_stem = os.path.splitext(filename)[0].encode("ascii", "ignore").decode("ascii")
+    if not ascii_name or (require_letter and not re.search(r"[A-Za-z]", ascii_stem)):
         ascii_name = fallback
     # safe="" so a literal "/" is %2F-escaped too — quote's default
     # (safe="/") would leave it raw, which violates RFC 5987's attr-char

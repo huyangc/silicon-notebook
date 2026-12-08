@@ -15,6 +15,7 @@ from app.api.memory_routes import memory_router
 from app.api.notebook_collaborator_routes import router as notebook_collaborator_router
 from app.api.notebook_routes import router as notebook_router
 from app.api.notebook_transfer_routes import router as notebook_transfer_router
+from app.api.presentation_routes import router as presentation_router
 from app.api.public_share_import_routes import router as public_share_import_router
 from app.api.report_routes import router as report_router
 from app.api.source_routes import router as source_router
@@ -55,5 +56,6 @@ for domain_router in (
     # 点名共享(分享编辑 P1)。同上:注册顺序不影响 api_contract 夹具。
     notebook_collaborator_router,
     collab_router,
+    presentation_router,
 ):
     router.include_router(domain_router)

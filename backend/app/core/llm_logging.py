@@ -27,6 +27,21 @@ def new_interaction_id() -> str:
 _INTERACTION_SUPPORT_ID: contextvars.ContextVar[str] = contextvars.ContextVar(
     "llm_interaction_support_id", default=""
 )
+_PRIVATE_INTERACTION = contextvars.ContextVar("private_llm_interaction", default=False)
+
+
+@contextmanager
+def private_model_interaction() -> Iterator[None]:
+    """Keep this interaction's prompt and response out of diagnostic storage."""
+    token = _PRIVATE_INTERACTION.set(True)
+    try:
+        yield
+    finally:
+        _PRIVATE_INTERACTION.reset(token)
+
+
+def model_interaction_is_private() -> bool:
+    return _PRIVATE_INTERACTION.get()
 
 
 @contextmanager
@@ -76,6 +91,14 @@ class LLMInteractionLogger:
         return self._events.clip(text)
 
     def log(self, record: Dict[str, Any]) -> None:
+        if model_interaction_is_private():
+            record = {
+                key: value for key, value in record.items()
+                if key in {
+                    "ts", "id", "kind", "model", "status", "latency_ms",
+                    "attempts", "response_chars", "usage",
+                }
+            }
         support_id = _INTERACTION_SUPPORT_ID.get()
         if support_id and not record.get("support_id"):
             record = {**record, "support_id": support_id}

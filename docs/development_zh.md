@@ -609,8 +609,9 @@ pymupdf-layout 定下的下限（见 `docs/deployment-and-configuration_zh.md`�
 与被请求的 extras 求值）逐条检查，缺进锁的依赖就红；这一步读已安装包的元数据，所以在按锁
 安装的环境（如 CI）里覆盖全部锁定包；`CI=true` 时还断言确实读到了每个锁定包。`backend/tests/test_third_party_imports_resolve.py`
 把 `backend/app` 与 `scripts/` 引用的每个第三方模块都导入一遍（包括函数内 fail-open 的
-懒加载，以及 `TYPE_CHECKING` 块与 `try`/`except ImportError` 里的导入；没有允许清单；`scripts/`
-同级模块算本仓库自己的），核对每个被导入的名字、每个对懒加载模块读取的属性，并要求提供它的发行包在锁里；
+懒加载，以及 `TYPE_CHECKING` 块与 `try`/`except ImportError` 里的导入；`scripts/`
+同级模块算本仓库自己的），核对每个被导入的名字、每个对懒加载模块读取的属性，并要求提供它的发行包在锁里。
+显式允许的可选依赖限定在对应的集成文件内，安装时仍检查符号和发行包。演示文稿工作进程使用可选的 Harness SDK。
 `test_parsers_pdf_python.py` 用已安装的 pymupdf4llm 真转换一份 PDF。两者合起来，防止一次
 升级把某个坏版本锁进来、又被 fail-open 兜底悄悄吞掉。
 

@@ -2795,6 +2795,15 @@ the build command), no further file is imported, and every receipt is printed, h
 `--json`. An interruption before publish leaves nothing of that file (the import compensates);
 the receipts of the files before it are still printed.
 
+## Presentation generation jobs
+
+Run presentation jobs in a single API process. Metadata and working files live
+under `<storage>/presentations/<notebook_id>/<presentation_id>/`. Startup marks
+interrupted planning and initial rendering jobs as failed. It restores the
+previous completed artifacts for interrupted slide adjustments. The author can
+still confirm a saved draft after a restart. Use the presentation delete endpoint to remove a
+job and its files. See the [presentation API](./product-and-api.md#editable-presentations-from-an-answer).
+
 ## Web notebook export and import jobs
 
 Owners export from the browser and any signed-in user imports there (contract:
