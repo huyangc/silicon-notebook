@@ -162,7 +162,7 @@ def main() -> None:
         finally:
             harness.close()
         if result.finish_reason == "error":
-            _send({"type": "error", "error_type": "harness_failed"})
+            _send({"type": "error", "error_type": "provider_failed"})
             return
         response = result.final_response
         if api_key:
@@ -171,7 +171,7 @@ def main() -> None:
     except TimeoutError:
         _send({"type": "error", "error_type": "timeout"})
     except Exception:
-        _send({"type": "error", "error_type": "harness_failed"})
+        _send({"type": "error", "error_type": "local_failed"})
 
 
 if __name__ == "__main__":

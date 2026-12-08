@@ -112,7 +112,7 @@ function OutlineEditor({ outline, maxSlides, blocked, busy, confirming, cancelli
     countCodePoints(slide.title) > limits.title || countCodePoints(slide.visual_notes) > limits.visualNotes
     || countCodePoints(slide.speaker_notes) > limits.speakerNotes);
   const invalid = tooLong || !title.trim() || slides.length > maxSlides || slides.some((slide) =>
-    !slide.title.trim() || (framework ? draftPoints(slide) : readPoints(slide.pointsText)).length > limits.keyPoints);
+    !slide.title.trim() || draftPoints(slide).length > limits.keyPoints);
   const fullRedraw = Boolean(framework && (style !== framework.config.visual_style || canvas !== framework.config.canvas_format));
   const originalById = new Map(outline.slides.filter((slide) => slide.slide_id).map((slide) => [slide.slide_id, slide]));
   const changedCount = framework ? slides.filter((slide) => {
@@ -148,7 +148,7 @@ function OutlineEditor({ outline, maxSlides, blocked, busy, confirming, cancelli
     if (blocked || busy || invalid) return;
     const draft = { title, subtitle, slides: slides.map(({ pointsText, ...slide }, index) => ({
       ...slide, page_number: index + 1,
-      key_points: framework ? draftPoints({ ...slide, pointsText }) : readPoints(pointsText),
+      key_points: draftPoints({ ...slide, pointsText }),
     })) };
     if (framework) {
       framework.onApply({
@@ -706,6 +706,28 @@ function NotebookPresentationWorkspace({
       window.clearTimeout(timer);
     };
   }, [busy, loadingDetail, loadingList, notebookId, running, selectedId, updateJob]);
+
+  const hasBackgroundRunning = jobs.some((item) => isRunningPresentation(item) && item.id !== selectedId);
+  useEffect(() => {
+    if (!hasBackgroundRunning || loadingList || busy) return;
+    const controller = new AbortController();
+    let timer = window.setTimeout(pollList, POLL_MS);
+    async function pollList() {
+      try {
+        const summaries = await listNotebookPresentations(notebookId, controller.signal);
+        if (controller.signal.aborted || busyRef.current) return;
+        setListResult((current) => current ? { ...current, jobs: summaries } : current);
+        if (!summaries.some((item) => isRunningPresentation(item) && item.id !== selectedIdRef.current)) return;
+      } catch {
+        if (controller.signal.aborted || busyRef.current) return;
+      }
+      timer = window.setTimeout(pollList, POLL_MS);
+    }
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [busy, hasBackgroundRunning, loadingList, notebookId]);
 
   function refreshWorkspace() {
     setRefreshFeedback("");
