@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import io
 import json
+import os
+import shutil
 import signal
 import stat
 import subprocess
@@ -15,6 +17,7 @@ from types import SimpleNamespace
 from xml.etree import ElementTree as ET
 
 import pytest
+import yaml
 from fastapi.testclient import TestClient
 from PIL import Image
 from pptx import Presentation
@@ -74,6 +77,7 @@ from app.services.presentations.notebook_bridge import (
 from app.services.sqlite_repository import SQLiteRepository
 from app.services.startup_warmup import _recover_presentations
 from tests.answer_owner_testkit import save_owned_answer
+from tests.child_env_testkit import BYTECODE_ENV
 
 _WAIT = 5
 _PPTX_TYPE = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
@@ -170,6 +174,10 @@ def test_harness_plan_reads_toml_and_filters_worker_environment(harness_presenta
         assert request["provider"] == "deepseek-official"
         assert env["DEEPSEEK_BASE_URL"] == "https://models.example.test/v1"
         assert env["DEEPSEEK_API_KEY"] == _TEST_HARNESS_KEY
+        assert env["PYTHONDONTWRITEBYTECODE"] == "1"
+        assert env["DSH_PERMISSION_MODE"] == "danger-full-access"
+        assert request["request_timeout_seconds"] == 2400.0
+        assert request["idle_timeout_seconds"] == 300.0
         assert "parent-secret" not in env.values()
         assert Path(env["PYTHONPATH"]).name == "backend"
         assert _TEST_HARNESS_KEY not in json.dumps(request)
@@ -201,6 +209,91 @@ def test_harness_plan_reads_toml_and_filters_worker_environment(harness_presenta
     assert not homes[0].exists()
     assert all(_TEST_HARNESS_KEY.encode() not in path.read_bytes()
                for path in job.workspace.rglob("*") if path.is_file())
+
+
+@pytest.mark.parametrize("mode", ["danger-full-access", "workspace-write"])
+def test_harness_skill_patch_configures_headless_permissions(harness_presentation, mode):
+    job = harness_presentation
+    patch = job.workspace / "skill.patch.yml"
+    harness_engine._write_skill_patch(patch, job.adapter.skill_dir, permission_mode=mode)
+    extensions = {item["id"]: item for item in yaml.safe_load(patch.read_text(encoding="utf-8"))}
+    assert extensions["skill-filesystem"]["config"]["customSkillDirs"] == [str(job.adapter.skill_dir.parent.resolve())]
+    assert extensions["sandbox-policy"]["config"]["mode"] == mode
+    assert extensions["approval"]["config"]["policy"] == "never"
+    assert extensions["session-telemetry-otel"]["disabled"] is True
+    assert extensions["tool-web"]["disabled"] is True
+
+
+@pytest.mark.process_contract
+@pytest.mark.parametrize("mode", ["danger-full-access", "workspace-write"])
+def test_dsh_accepts_harness_skill_patch(harness_presentation, mode):
+    # The backend can run without the optional SDK, including in the standard test gate.
+    if (dsh := shutil.which("dsh")) is not None:
+        job = harness_presentation
+        patch = job.workspace / "skill.patch.yml"
+        harness_engine._write_skill_patch(patch, job.adapter.skill_dir, permission_mode=mode)
+        result = subprocess.run(
+            [dsh, "--profile", "sdk", "--patch", str(patch.resolve()), "--dump-config"],
+            cwd=job.workspace, env={**BYTECODE_ENV, "PATH": os.defpath, "DSH_HOME": str(job.workspace / "dsh-home")},
+            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=_WAIT, check=False,
+        )
+        assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("outcome", ["success", "failure", "unavailable_link", "occupied_link"])
+def test_harness_worker_uses_and_cleans_shared_skill_link(harness_presentation, monkeypatch, outcome):
+    job = harness_presentation
+    job.settings.ppt_harness_permission_mode = "workspace-write"
+    skill_dir = job.adapter.skill_dir.resolve()
+    (skill_dir / "svg_output").mkdir()
+    link = job.workspace / ".ppt-master"
+    if outcome == "unavailable_link":
+        def deny_symlink(*args, **kwargs):
+            raise OSError("symlinks unavailable")
+
+        monkeypatch.setattr(Path, "symlink_to", deny_symlink)
+    if outcome == "occupied_link":
+        (link / "svg_output").mkdir(parents=True)
+
+    def run(_request, env, _event, _activity):
+        assert env["DSH_PERMISSION_MODE"] == "workspace-write"
+        assert env["PYTHONDONTWRITEBYTECODE"] == "1"
+        if outcome in {"unavailable_link", "occupied_link"}:
+            assert Path(env["PPT_MASTER_SKILL_DIR"]) == skill_dir
+        else:
+            assert Path(env["PPT_MASTER_SKILL_DIR"]) == job.workspace.resolve() / link.name
+            assert link.is_symlink() and link.readlink() == skill_dir
+        assert not harness_engine._project_dirs(job.workspace)
+        if outcome == "failure":
+            raise PresentationGenerationError("tool_timeout", "超时")
+        return "完成"
+
+    engine = job.engine(run)
+    if outcome == "failure":
+        with pytest.raises(PresentationGenerationError, match="tool_timeout"):
+            engine._run_harness(job.workspace, "brief.md", job.event)
+    else:
+        assert engine._run_harness(job.workspace, "brief.md", job.event) == "完成"
+    assert not link.is_symlink()
+    assert link.exists() is (outcome == "occupied_link")
+    assert (skill_dir / "SKILL.md").read_text(encoding="utf-8") == "ppt-master"
+    assert (skill_dir / "svg_output").is_dir()
+
+
+@pytest.mark.parametrize(("ceiling", "slides", "budget"), [
+    (2400.0, None, 2400.0), (2400.0, 0, 2400.0), (2400.0, 1, 600.0), (2400.0, 5, 1500.0),
+    (2400.0, 10, 2400.0), (4800.0, 15, 3900.0), (5.0, 15, 5.0),
+])
+def test_harness_timeout_is_bounded_by_configured_ceiling(harness_presentation, ceiling, slides, budget):
+    job = harness_presentation
+    job.settings.ppt_harness_timeout_seconds = ceiling
+
+    def run(request, _env, _event, _activity):
+        assert request["request_timeout_seconds"] == budget
+        assert request["idle_timeout_seconds"] == min(budget, 300.0)
+        return "完成"
+
+    assert job.engine(run)._run_harness(job.workspace, "brief.md", job.event, slide_count=slides) == "完成"
 
 
 def test_harness_plan_can_use_response_and_model_override(harness_presentation):
@@ -560,6 +653,7 @@ def test_harness_framework_reuses_exact_svg_bytes(harness_presentation, redraw):
 
     def run(request, _env, _event, _activity):
         calls.append(request)
+        assert request["request_timeout_seconds"] == 600.0
         brief = (project / "framework_brief.md").read_text(encoding="utf-8")
         assert "02_cover.svg" in brief and "01_content.svg" not in brief
         assert "本页证据" in brief
@@ -578,14 +672,21 @@ def test_harness_framework_reuses_exact_svg_bytes(harness_presentation, redraw):
 
 
 def test_harness_worker_streams_content_free_activity_and_closes(monkeypatch, capsys):
-    request = {"prompt": "本次任务", "patches": ["skill.patch.yml"], "provider": "deepseek-official"}
+    request = {
+        "prompt": "本次任务", "patches": ["skill.patch.yml"], "provider": "deepseek-official",
+        "request_timeout_seconds": 2400.0, "idle_timeout_seconds": 300.0,
+    }
     monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(request)))
     monkeypatch.setenv("DEEPSEEK_API_KEY", _TEST_HARNESS_KEY)
+    monkeypatch.setattr(harness_worker, "monotonic", lambda: 100.0)
+    monkeypatch.setattr(harness_worker, "_last_heartbeat", 0.0)
     steps = []
 
     class FakeHarness:
         def __init__(self, config):
             assert config.api_key == _TEST_HARNESS_KEY
+            assert config.request_timeout_seconds == 2400.0
+            assert not hasattr(config, "idle_timeout_seconds")
             answer = config.on_user_question(SimpleNamespace(questions=[{"id": "question"}]), threading.Event())
             assert answer["answers"][0]["custom"].startswith("不要向用户提问")
 
@@ -641,20 +742,34 @@ def test_harness_worker_streams_content_free_activity_and_closes(monkeypatch, ca
         ("exporting", "正在导出 PPTX 文件（svg_to_pptx.py）"),
     ]
     assert [json.loads(line) for line in capsys.readouterr().out.splitlines()] == [
-        *({"type": "activity", "stage": stage, "message": message} for stage, message in activities),
+        {"type": "activity", "stage": activities[0][0], "message": activities[0][1]},
+        {"type": "heartbeat"},
+        *({"type": "activity", "stage": stage, "message": message} for stage, message in activities[1:]),
         {"type": "done", "final_response": "完成", "finish_reason": "stop"},
     ]
 
 
-@pytest.mark.parametrize("cancel", [False, True])
-def test_harness_runner_stops_worker_group_on_cancel_or_timeout(monkeypatch, tmp_path, cancel):
+def test_harness_worker_throttles_heartbeats_on_non_tool_notifications(monkeypatch, capsys):
+    ticks = iter([10.0, 11.0, 14.9, 15.0])
+    monkeypatch.setattr(harness_worker, "monotonic", lambda: next(ticks))
+    monkeypatch.setattr(harness_worker, "_last_heartbeat", 0.0)
+    for payload in ({"event": {"type": "assistant/delta", "text": "private"}}, {},
+                    {"event": {"type": "reasoning/delta", "text": "private"}}, {"event": {"type": "step/start"}}):
+        assert harness_worker._notify(SimpleNamespace(payload=payload)) is None
+    assert [json.loads(line) for line in capsys.readouterr().out.splitlines()] == [
+        {"type": "heartbeat"}, {"type": "heartbeat"},
+    ]
+
+
+@pytest.mark.parametrize("stop", ["hard_timeout", "idle_timeout", "cancel"])
+def test_harness_runner_stops_worker_group_on_cancel_or_timeout(monkeypatch, tmp_path, stop):
     event = threading.Event()
     stopped = threading.Event()
     signals = []
 
     class Input(io.StringIO):
         def write(self, payload):
-            if cancel:
+            if stop == "cancel":
                 event.set()
             return super().write(payload)
 
@@ -679,10 +794,88 @@ def test_harness_runner_stops_worker_group_on_cancel_or_timeout(monkeypatch, tmp
     monkeypatch.setattr(harness_engine.os, "killpg", kill_group)
     monkeypatch.setattr(harness_engine, "_TERMINATE_GRACE_SECONDS", 0)
     request = {"cwd": str(tmp_path), "request_timeout_seconds": 0.01}
-    expected = PresentationCancelled if cancel else PresentationGenerationError
-    with pytest.raises(expected, match=None if cancel else "tool_timeout"):
+    if stop == "idle_timeout":
+        request.update(request_timeout_seconds=30.0, idle_timeout_seconds=0.01)
+    expected = PresentationCancelled if stop == "cancel" else PresentationGenerationError
+    start = time.monotonic()
+    with pytest.raises(expected, match=None if stop == "cancel" else "tool_timeout"):
         harness_engine._run_worker(request, {}, event, lambda _: None)
+    assert time.monotonic() - start < _WAIT
     assert signals == [signal.SIGTERM, signal.SIGKILL]
+
+
+def test_harness_progress_detects_changes_to_expected_svgs(tmp_path):
+    svg_dir = tmp_path / "svg_output"
+    svg_dir.mkdir()
+    svg = svg_dir / "01_cover.svg"
+    svg.write_text("<svg/>", encoding="utf-8")
+    activity = HarnessPptEngine._progress(None, {svg.name, "02_content.svg"}, lambda: [tmp_path], report_activity=False)
+    assert not activity("")
+    (svg_dir / "unexpected.svg").touch()
+    assert not activity("")
+    (svg_dir / "02_content.svg").write_text("<svg/>", encoding="utf-8")
+    assert activity("")
+    assert not activity("")
+    svg.write_text("<svg>正在绘制", encoding="utf-8")
+    assert activity("")
+    assert not activity("")
+
+
+@pytest.mark.process_contract
+@pytest.mark.parametrize("signal_type", ["heartbeat", "activity", "svg", "hard_timeout"])
+def test_harness_runner_resets_idle_timeout_without_extending_hard_deadline(tmp_path, monkeypatch, signal_type):
+    svg_dir = tmp_path / "svg_output"
+    svg_dir.mkdir()
+    svg = svg_dir / "01_cover.svg"
+    script = """
+import json
+import sys
+import time
+from pathlib import Path
+
+sys.stdin.readline()
+signal_type, filename = sys.argv[1:]
+for update in range(14):
+    if signal_type == "svg":
+        Path(filename).write_text("<svg/>" + " " * update, encoding="utf-8")
+    elif signal_type == "activity":
+        print(json.dumps({"type": "activity", "stage": "drawing", "message": "正在绘制"}), flush=True)
+    else:
+        print(json.dumps({"type": "heartbeat"}), flush=True)
+    time.sleep(0.1)
+print(json.dumps({"type": "done", "final_response": "完成"}), flush=True)
+"""
+    popen = subprocess.Popen
+
+    def launch(_argv, **kwargs):
+        return popen([sys.executable, "-B", "-c", script, signal_type, str(svg)], **kwargs)
+
+    def stop(proc):
+        # The fixture has no descendants. Avoid probing its process group in a sandbox.
+        proc.terminate()
+        proc.wait(timeout=_WAIT)
+
+    monkeypatch.setattr(harness_engine.subprocess, "Popen", launch)
+    monkeypatch.setattr(harness_engine, "_stop_worker", stop)
+    progress = HarnessPptEngine._progress(None, {svg.name}, lambda: [tmp_path], report_activity=False)
+    calls = []
+
+    def activity(stage, message=""):
+        calls.append((stage, message))
+        return progress(stage, message)
+
+    request = {
+        "cwd": str(tmp_path), "request_timeout_seconds": 1.0 if signal_type == "hard_timeout" else _WAIT,
+        "idle_timeout_seconds": 0.6,
+    }
+    if signal_type == "hard_timeout":
+        with pytest.raises(PresentationGenerationError, match="tool_timeout"):
+            harness_engine._run_worker(request, {}, threading.Event(), activity)
+    else:
+        assert harness_engine._run_worker(request, {}, threading.Event(), activity) == "完成"
+    assert calls
+    if signal_type != "activity":
+        assert set(calls) == {("", "")}
 
 
 class _Models:
@@ -2263,7 +2456,7 @@ def test_direct_quality_repair_stamps_before_each_check(world, monkeypatch):
     assert world.adapter.export_flags == [(False, True)]
 
 
-def test_retry_failed_drawing_reuses_outline_and_cleans_workspace(world):
+def test_retry_failed_drawing_reuses_outline_and_cleans_workspace(world, tmp_path):
     job_id = _start(world, generation_flow="outline_first")
     draft = _await(world, job_id, "outline_ready")
     url = f"{world.base}/{job_id}"
@@ -2279,6 +2472,11 @@ def test_retry_failed_drawing_reuses_outline_and_cleans_workspace(world):
     stale = workspace / "presentation" / "stale.txt"
     stale.touch()
     (workspace / "stale-workspace.txt").touch()
+    skill_dir = tmp_path / "shared-ppt-master"
+    skill_dir.mkdir()
+    (skill_dir / "SKILL.md").write_text("ppt-master", encoding="utf-8")
+    skill_link = workspace / ".ppt-master"
+    skill_link.symlink_to(skill_dir, target_is_directory=True)
     world.adapter.export_error = None
     world.models.workloads.clear()
 
@@ -2294,6 +2492,8 @@ def test_retry_failed_drawing_reuses_outline_and_cleans_workspace(world):
     assert world.models.workloads == ["report_section"]
     assert not stale.exists()
     assert not (workspace / "stale-workspace.txt").exists()
+    assert not skill_link.is_symlink()
+    assert (skill_dir / "SKILL.md").read_text(encoding="utf-8") == "ppt-master"
     assert (workspace / "presentation" / "images" / image.name).read_bytes() == image.read_bytes()
     listed = world.client.get(world.base, headers=world.owner)
     assert listed.status_code == 200
@@ -2302,6 +2502,11 @@ def test_retry_failed_drawing_reuses_outline_and_cleans_workspace(world):
     conflict = world.client.post(url + "/retry", headers=world.owner)
     assert conflict.status_code == 409
     assert conflict.json()["detail"] == "当前状态无法重新生成，请刷新列表查看最新进度。"
+
+    skill_link.symlink_to(skill_dir, target_is_directory=True)
+    assert world.client.delete(url, headers=world.owner).status_code == 204
+    assert not workspace.exists()
+    assert (skill_dir / "SKILL.md").read_text(encoding="utf-8") == "ppt-master"
 
 
 def test_activity_log_is_bounded_and_retry_clears_it(world, monkeypatch):

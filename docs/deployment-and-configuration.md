@@ -836,8 +836,17 @@ legacy engine explicitly.
 
 Harness uses the endpoint, API key and model assigned to `report_section` in
 `model-services.toml`. `PPT_HARNESS_MODEL` optionally overrides the model name.
-`PPT_HARNESS_TIMEOUT_SECONDS` bounds each Harness run and defaults to 1,200 seconds. Each run loads the local
-`ppt-master` Skill from an isolated worker with an allowlisted environment.
+Each run loads the local `ppt-master` Skill from a separate worker with an allowlisted
+environment and a shared workspace link. `PPT_HARNESS_PERMISSION_MODE` defaults to
+`danger-full-access` for headless access to the shared skill and notebook retrieval socket.
+Set it to `workspace-write` to enable the Harness workspace sandbox. Approval prompts
+are disabled in both modes.
+
+`PPT_HARNESS_TIMEOUT_SECONDS` is the hard ceiling for a run and defaults to 2,400 seconds.
+It can be raised to 7,200 seconds. Generation and framework changes compute a page-based
+budget within that ceiling. `PPT_HARNESS_IDLE_TIMEOUT_SECONDS` defaults to 300 seconds and
+ends a run after that long without a heartbeat, tool activity, or progress writing an
+expected SVG. The idle budget is capped by the run's total budget.
 
 The legacy engine requires both `report_outline` and `report_section`. Its repair
 budget and requested output budgets are configured through

@@ -9,6 +9,7 @@ import shlex
 import sys
 from collections.abc import Iterator
 from pathlib import PurePosixPath
+from time import monotonic
 from typing import NamedTuple
 
 
@@ -18,6 +19,8 @@ class _PresentationToolActivity(NamedTuple):
 
 
 _HEADLESS_ANSWER = "不要向用户提问，请依据 BRIEF.md、outline.json 和 source_materials.json 自主完成任务。"
+_HEARTBEAT_INTERVAL_SECONDS = 5.0
+_last_heartbeat = 0.0
 _READING_DOCS = _PresentationToolActivity("", message="正在阅读 ppt-master 规范与视觉风格文档")
 _NOTES = _PresentationToolActivity("exporting", message="正在整理逐页演讲备注")
 _SHELL_TOKEN = re.compile(r'''\s+|\#.*|[;&|<>]+|(?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s'"\\;&|<>()`])+''')
@@ -129,12 +132,17 @@ def _call_activities(event: dict) -> Iterator[_PresentationToolActivity]:
 
 
 def _notify(notification, last: tuple[str, str] | None = None) -> tuple[str, str] | None:
+    global _last_heartbeat
     event = notification.payload.get("event")
     if isinstance(event, dict) and event.get("type") == "tool/call":
         for stage, message in _call_activities(event):
             if (stage, message) != last:
                 _send({"type": "activity", "stage": stage, "message": message})
                 last = stage, message
+    now = monotonic()
+    if now - _last_heartbeat >= _HEARTBEAT_INTERVAL_SECONDS:
+        _last_heartbeat = now
+        _send({"type": "heartbeat"})
     return last
 
 
@@ -144,6 +152,7 @@ def main() -> None:
 
         request = json.loads(sys.stdin.readline())
         prompt = request.pop("prompt")
+        request.pop("idle_timeout_seconds", None)
         request["patches"] = tuple(request["patches"])
         api_key = os.environ.get("DEEPSEEK_API_KEY")
         config = DeepSeekHarnessConfig(
