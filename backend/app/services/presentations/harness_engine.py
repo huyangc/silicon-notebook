@@ -199,6 +199,7 @@ def _run_worker(request: dict, env: dict[str, str], event: Event, activity: _Act
     reader.start()
     completed = False
     terminal = {}
+    model_pending = False
     try:
         with proc.stdin:
             proc.stdin.write(json.dumps(request, ensure_ascii=False) + "\n")
@@ -206,7 +207,7 @@ def _run_worker(request: dict, env: dict[str, str], event: Event, activity: _Act
         while not eof or proc.poll() is None:
             check_cancelled(event)
             now = monotonic()
-            remaining = min(hard_deadline - now, idle_timeout - (now - last_activity))
+            remaining = hard_deadline - now if model_pending else min(hard_deadline - now, idle_timeout - (now - last_activity))
             if remaining <= 0:
                 raise PresentationGenerationError("tool_timeout", TOOL_TIMEOUT_MESSAGE)
             if eof:
@@ -226,9 +227,12 @@ def _run_worker(request: dict, env: dict[str, str], event: Event, activity: _Act
             message = json.loads(line)
             if message["type"] == "activity":
                 last_activity = monotonic()
+                model_pending = False
                 activity(message["stage"], message["message"])
             elif message["type"] == "heartbeat":
                 last_activity = monotonic()
+                if "model_pending" in message:
+                    model_pending = bool(message["model_pending"])
                 activity("")
             else:
                 terminal = message

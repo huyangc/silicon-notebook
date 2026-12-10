@@ -131,18 +131,30 @@ def _call_activities(event: dict) -> Iterator[_PresentationToolActivity]:
                 yield activity
 
 
+_MODEL_START_EVENTS = frozenset({"request/context", "step/start"})
+_MODEL_SETTLE_EVENTS = frozenset({"assistant/attempt", "step/end", "turn/end", "tool/call", "tool/result"})
+_model_pending = False
+
+
 def _notify(notification, last: tuple[str, str] | None = None) -> tuple[str, str] | None:
-    global _last_heartbeat
+    global _last_heartbeat, _model_pending
     event = notification.payload.get("event")
-    if isinstance(event, dict) and event.get("type") == "tool/call":
+    event_type = event.get("type") if isinstance(event, dict) else ""
+    if event_type == "tool/call":
         for stage, message in _call_activities(event):
             if (stage, message) != last:
                 _send({"type": "activity", "stage": stage, "message": message})
                 last = stage, message
+    next_pending = _model_pending
+    if event_type in _MODEL_START_EVENTS:
+        next_pending = True
+    elif event_type in _MODEL_SETTLE_EVENTS:
+        next_pending = False
     now = monotonic()
-    if now - _last_heartbeat >= _HEARTBEAT_INTERVAL_SECONDS:
+    if next_pending != _model_pending or now - _last_heartbeat >= _HEARTBEAT_INTERVAL_SECONDS:
+        _model_pending = next_pending
         _last_heartbeat = now
-        _send({"type": "heartbeat"})
+        _send({"type": "heartbeat", "model_pending": _model_pending})
     return last
 
 

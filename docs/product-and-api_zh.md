@@ -4131,10 +4131,12 @@ Harness 超时时若预期 SVG 已齐全，服务会验证这些页面并运行�
 导出（`pptx_export_failed`）和工具超时（`tool_timeout`）。
 弹窗显示完整原因，绘制或质量检查失败时会标明可确定的页码。
 
-Harness 规划大纲和调整单页使用配置的运行上限。生成和修改文稿框架时，按 300 秒加每张待绘制页面 240 秒计算预算，
-按页计算的预算至少为 600 秒，最终取该预算与运行上限中的较小值。收到流式心跳、工具活动，或发现预期 SVG 新增或修改时，
-重新开始空闲计时。心跳不携带用户内容，也不写入 `activity_log`。达到空闲或总时长限制时，系统停止工作进程并返回
-`tool_timeout`。初次生成超时后，如果所有预期 SVG 都已写入并通过确定性检查，仍可导出成品。
+Harness 规划大纲和调整单页使用配置的 `PPT_HARNESS_TIMEOUT_SECONDS` 总时长上限。生成和修改文稿框架时，
+按 `PPT_HARNESS_BASE_TIMEOUT_SECONDS` 加每张待绘制页面 `PPT_HARNESS_PER_SLIDE_TIMEOUT_SECONDS` 计算分页预算
+（在不高于总时长上限的前提下保底 600 秒），最终取该预算与总时长上限中的较小值。收到流式心跳、工具活动，或发现预期
+SVG 新增或修改时，重新开始空闲计时；模型单次响应正在流式生成期间暂停空闲超时，由总时长上限兜底。心跳不携带用户内容，
+也不写入 `activity_log`。达到空闲或总时长限制时，系统停止工作进程并返回 `tool_timeout`。初次生成超时后，
+如果所有预期 SVG 都已写入并通过确定性检查，仍可导出成品。
 
 对于已完成的文稿，创建者可提交 `POST /{presentation_id}/slides/{page_number}/revise` 启动单页调整
 （202，阶段 `revising`）。请求包含 `instruction`，可选的 `supplement_from_notebook` 默认关闭，
