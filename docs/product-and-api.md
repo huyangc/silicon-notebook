@@ -5726,6 +5726,7 @@ and a dismissible Chinese `revision_notice`.
 | Notebook searches / image fetches per Harness run | `light`: 4 / 6, `standard`: 10 / 12, `deep`: 18 / 18 |
 | Harness notebook search query | Up to 300 characters |
 | Hard ceiling per Harness run | `PPT_HARNESS_TIMEOUT_SECONDS` (default 2,400 seconds, greater than 30 and at most 7,200) |
+| Harness page-based timeout budget | `PPT_HARNESS_BASE_TIMEOUT_SECONDS` (default 300 seconds, 0 to 3,600) + `PPT_HARNESS_PER_SLIDE_TIMEOUT_SECONDS` (default 240 seconds, greater than 0 and at most 1,800) per drawn slide, bounded by `PPT_HARNESS_TIMEOUT_SECONDS` |
 | Harness idle timeout | `PPT_HARNESS_IDLE_TIMEOUT_SECONDS` (default 300 seconds, greater than 15 and at most 1,800, capped by the run budget) |
 
 ### Deep Report lifecycle and execution limits

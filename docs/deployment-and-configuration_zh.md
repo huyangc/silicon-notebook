@@ -674,11 +674,12 @@ Python 环境并自检，失败不联网回退、不改旧环境。配置不自�
 
 Harness 使用 `model-services.toml` 中分配给 `report_section` 的服务地址、密钥和模型。
 `PPT_HARNESS_MODEL` 可覆盖模型名。每次运行由独立工作进程使用环境变量白名单，通过工作区链接加载本地
-`ppt-master` Skill。`PPT_HARNESS_PERMISSION_MODE` 默认 `danger-full-access`，让无交互服务访问共享
-Skill 和笔记本检索套接字。设为 `workspace-write` 可启用 Harness 工作区沙箱。两种模式都关闭审批提示。
+`ppt-master` Skill。`PPT_HARNESS_PERMISSION_MODE` 默认 `workspace-write`，保持 Harness 工作区沙箱启用；
+如宿主沙箱阻止访问共享 Skill 或笔记本检索套接字，管理员可显式设为 `danger-full-access`。两种模式都关闭审批提示。
 
 `PPT_HARNESS_TIMEOUT_SECONDS` 是每次运行的总时长上限，默认 2,400 秒，最高可设为 7,200 秒。
-生成和修改文稿框架时，会按绘制页数计算预算，并受此上限约束。
+生成和修改文稿框架时，会按 `PPT_HARNESS_BASE_TIMEOUT_SECONDS`（默认 300 秒）与每页
+`PPT_HARNESS_PER_SLIDE_TIMEOUT_SECONDS`（默认 240 秒）计算分页预算，并受总时长上限约束。
 `PPT_HARNESS_IDLE_TIMEOUT_SECONDS` 默认 300 秒。连续达到该时长都没有心跳、工具活动或预期 SVG 文件更新时，
 运行会提前结束。空闲预算受本次运行的总时长预算约束。
 

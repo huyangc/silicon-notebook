@@ -175,7 +175,7 @@ def test_harness_plan_reads_toml_and_filters_worker_environment(harness_presenta
         assert env["DEEPSEEK_BASE_URL"] == "https://models.example.test/v1"
         assert env["DEEPSEEK_API_KEY"] == _TEST_HARNESS_KEY
         assert env["PYTHONDONTWRITEBYTECODE"] == "1"
-        assert env["DSH_PERMISSION_MODE"] == "danger-full-access"
+        assert env["DSH_PERMISSION_MODE"] == "workspace-write"
         assert request["request_timeout_seconds"] == 2400.0
         assert request["idle_timeout_seconds"] == 300.0
         assert "parent-secret" not in env.values()
@@ -2920,3 +2920,13 @@ def test_harness_local_worker_error_does_not_open_circuit_breaker(tmp_path, monk
             {"cwd": str(tmp_path), "request_timeout_seconds": 5.0}, {}, threading.Event(), lambda *_: None,
         )
     assert not isinstance(exc_info.value, harness_engine._HarnessLocalError)
+
+
+def test_harness_page_timeout_respects_operator_settings(harness_presentation):
+    job = harness_presentation
+    job.settings.ppt_harness_timeout_seconds = 3600.0
+    job.settings.ppt_harness_base_timeout_seconds = 900.0
+    job.settings.ppt_harness_per_slide_timeout_seconds = 600.0
+    engine = job.engine(lambda *_: "")
+    assert engine._effective_timeout_seconds(slide_count=3) == 2700.0
+    assert engine._effective_timeout_seconds(slide_count=10) == 3600.0
