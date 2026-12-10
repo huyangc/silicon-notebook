@@ -4131,6 +4131,11 @@ Harness 超时时若预期 SVG 已齐全，服务会验证这些页面并运行�
 导出（`pptx_export_failed`）和工具超时（`tool_timeout`）。
 弹窗显示完整原因，绘制或质量检查失败时会标明可确定的页码。
 
+Harness 规划大纲和调整单页使用配置的运行上限。生成和修改文稿框架时，按 300 秒加每张待绘制页面 240 秒计算预算，
+按页计算的预算至少为 600 秒，最终取该预算与运行上限中的较小值。收到流式心跳、工具活动，或发现预期 SVG 新增或修改时，
+重新开始空闲计时。心跳不携带用户内容，也不写入 `activity_log`。达到空闲或总时长限制时，系统停止工作进程并返回
+`tool_timeout`。初次生成超时后，如果所有预期 SVG 都已写入并通过确定性检查，仍可导出成品。
+
 对于已完成的文稿，创建者可提交 `POST /{presentation_id}/slides/{page_number}/revise` 启动单页调整
 （202，阶段 `revising`）。请求包含 `instruction`，可选的 `supplement_from_notebook` 默认关闭，
 可选的 `supplement_query` 留空时使用调整要求。补充信息通过问答的只读段落检索取得，修改成功后将本笔记本内
@@ -4173,7 +4178,8 @@ SVG。切换视觉风格或画幅前会提示重绘全部页面。勾选「为�
 | 演示文稿动态条目 | 每次尝试保留最近 30 条，连续相同的阶段和消息只计一条 |
 | Harness 单次运行检索笔记本／获取原图 | `light`：4 次／6 张，`standard`：10 次／12 张，`deep`：18 次／18 张 |
 | Harness 笔记本检索词 | 最多 300 字符 |
-| Harness 单次运行超时 | `PPT_HARNESS_TIMEOUT_SECONDS`（默认 1,200 秒，大于 30 且不超过 3,600） |
+| Harness 单次运行总时长上限 | `PPT_HARNESS_TIMEOUT_SECONDS`（默认 2,400 秒，大于 30 且不超过 7,200） |
+| Harness 空闲超时 | `PPT_HARNESS_IDLE_TIMEOUT_SECONDS`（默认 300 秒，大于 15 且不超过 1,800，受本次运行预算约束） |
 
 ### 深度报告生命周期与执行护栏
 

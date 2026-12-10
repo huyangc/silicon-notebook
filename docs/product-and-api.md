@@ -5664,6 +5664,14 @@ Failed jobs report an `error_code` and actionable Chinese `user_message` for out
 or tool timeout (`tool_timeout`). The dialog shows the full reason, and reported page
 numbers identify drawing or quality failures when available.
 
+Harness planning and single-slide adjustments use the configured run ceiling. Generation
+and framework changes use the smaller of that ceiling and a budget of 300 seconds plus
+240 seconds per page to draw, with a 600-second floor on the page-based budget. A streaming
+heartbeat, tool activity, or a new or modified expected SVG resets the idle timer. Heartbeats
+carry no user content and do not add entries to `activity_log`. Reaching the idle or total
+timeout stops the worker with `tool_timeout`. Initial generation can still export after a
+timeout if all expected SVGs are already present and pass deterministic checks.
+
 For a completed job, its creator can submit `POST /{presentation_id}/slides/{page_number}/revise`
 to start an adjustment (202, stage `revising`). The request takes an `instruction`, an optional
 `supplement_from_notebook` flag (default false), and an optional `supplement_query` (defaults to the
@@ -5717,7 +5725,8 @@ and a dismissible Chinese `revision_notice`.
 | Presentation activity entries | Latest 30 per attempt, with consecutive identical stage and message pairs counted once |
 | Notebook searches / image fetches per Harness run | `light`: 4 / 6, `standard`: 10 / 12, `deep`: 18 / 18 |
 | Harness notebook search query | Up to 300 characters |
-| Timeout per Harness run | `PPT_HARNESS_TIMEOUT_SECONDS` (default 1,200 seconds, greater than 30 and at most 3,600) |
+| Hard ceiling per Harness run | `PPT_HARNESS_TIMEOUT_SECONDS` (default 2,400 seconds, greater than 30 and at most 7,200) |
+| Harness idle timeout | `PPT_HARNESS_IDLE_TIMEOUT_SECONDS` (default 300 seconds, greater than 15 and at most 1,800, capped by the run budget) |
 
 ### Deep Report lifecycle and execution limits
 

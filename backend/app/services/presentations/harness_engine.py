@@ -7,9 +7,9 @@ import shutil
 import signal
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from concurrent.futures import CancelledError
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from queue import Empty, Queue
 from tempfile import TemporaryDirectory
@@ -47,6 +47,10 @@ from .notebook_bridge import NotebookRetrievalBridge
 _SAFE_ENV = ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR")
 _POLL_SECONDS = 0.25
 _TERMINATE_GRACE_SECONDS = 2
+_WORKSPACE_SKILL_LINK = ".ppt-master"
+_BASE_GENERATION_TIMEOUT_SECONDS = 300.0
+_PER_SLIDE_TIMEOUT_SECONDS = 240.0
+_SINGLE_TASK_TIMEOUT_FLOOR_SECONDS = 600.0
 _STAGES = {"drawing": 0, "checking": 1, "exporting": 2}
 _OUTLINE_ERROR = "大纲规划返回格式未通过校验，建议减少目标页数或关闭演讲备注后重试。"
 _RUN_ERROR = "演示文稿生成工具运行失败，请管理员检查模型服务与工具配置后重试。"
@@ -65,7 +69,7 @@ _SKILL_RULES = """使用 ppt-master Skill，先阅读 SKILL.md 和本任务对�
 
 
 class _Activity(Protocol):
-    def __call__(self, stage: str, message: str = "", /) -> None: ...
+    def __call__(self, stage: str, message: str = "", /) -> bool: ...
 
 
 def harness_sdk_available() -> bool:
@@ -77,12 +81,15 @@ _DEEPSEEK_OFFICIAL_URLS = frozenset({"https://api.deepseek.com", "https://api.de
 
 def _build_worker_env(
     skill_dir: Path, python_bin: str, service, bridge: NotebookRetrievalBridge | None = None,
+    *, permission_mode: str = "danger-full-access",
 ) -> dict[str, str]:
     env = {key: os.environ[key] for key in _SAFE_ENV if key in os.environ}
     result = {
         **env,
         "PYTHONPATH": str(Path(__file__).resolve().parents[3]),
         "PYTHONIOENCODING": "utf-8",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "DSH_PERMISSION_MODE": permission_mode,
         "PPT_MASTER_SKILL_DIR": str(skill_dir),
         "PPT_MASTER_PYTHON_BIN": python_bin or sys.executable,
         "DEEPSEEK_API_KEY": service.api_key,
@@ -96,20 +103,49 @@ def _build_worker_env(
     return result
 
 
-def _write_skill_patch(path: Path, skill_dir: Path) -> None:
-    # A JSON string is a quoted YAML scalar and safely encodes filesystem paths.
+def _write_skill_patch(path: Path, skill_dir: Path, *, permission_mode: str = "danger-full-access") -> None:
+    # A JSON string is a quoted YAML scalar.
     directory = json.dumps(str(skill_dir.resolve().parent), ensure_ascii=False)
     path.write_text(
         "- id: skill-filesystem\n"
         "  config:\n"
         "    customSkillDirs:\n"
         f"      - {directory}\n"
+        "- id: sandbox-policy\n"
+        "  config:\n"
+        f"    mode: {json.dumps(permission_mode)}\n"
+        "- id: approval\n"
+        "  config:\n"
+        '    policy: "never"\n'
         "- id: session-telemetry-otel\n"
         "  disabled: true\n"
         "- id: tool-web\n"
         "  disabled: true\n",
         encoding="utf-8",
     )
+
+
+@contextmanager
+def _workspace_skill(cwd: Path, skill_dir: Path) -> Iterator[Path]:
+    target = skill_dir.resolve()
+    link = cwd / _WORKSPACE_SKILL_LINK
+    linked = False
+    try:
+        try:
+            link.symlink_to(target, target_is_directory=True)
+            linked = True
+        except FileExistsError:
+            linked = link.readlink() == target
+    except OSError:
+        pass
+    if not linked:
+        yield target
+        return
+    try:
+        yield link
+    finally:
+        if link.is_symlink() and link.readlink() == target:
+            link.unlink(missing_ok=True)
 
 
 def _stop_worker(proc) -> None:
@@ -137,7 +173,10 @@ def _stop_worker(proc) -> None:
 
 def _run_worker(request: dict, env: dict[str, str], event: Event, activity: _Activity) -> str:
     check_cancelled(event)
-    deadline = monotonic() + request["request_timeout_seconds"]
+    hard_timeout = request["request_timeout_seconds"]
+    idle_timeout = request.get("idle_timeout_seconds") or hard_timeout
+    last_activity = monotonic()
+    hard_deadline = last_activity + hard_timeout
     try:
         proc = subprocess.Popen(
             [sys.executable, "-B", "-m", "app.services.presentations.harness_worker"],
@@ -166,23 +205,31 @@ def _run_worker(request: dict, env: dict[str, str], event: Event, activity: _Act
         eof = False
         while not eof or proc.poll() is None:
             check_cancelled(event)
-            remaining = deadline - monotonic()
+            now = monotonic()
+            remaining = min(hard_deadline - now, idle_timeout - (now - last_activity))
             if remaining <= 0:
                 raise PresentationGenerationError("tool_timeout", TOOL_TIMEOUT_MESSAGE)
             if eof:
                 event.wait(min(_POLL_SECONDS, remaining))
+                if activity(""):
+                    last_activity = monotonic()
                 continue
             try:
                 line = lines.get(timeout=min(_POLL_SECONDS, remaining))
             except Empty:
-                activity("")
+                if activity(""):
+                    last_activity = monotonic()
                 continue
             if line is None:
                 eof = True
                 continue
             message = json.loads(line)
             if message["type"] == "activity":
+                last_activity = monotonic()
                 activity(message["stage"], message["message"])
+            elif message["type"] == "heartbeat":
+                last_activity = monotonic()
+                activity("")
             else:
                 terminal = message
         check_cancelled(event)
@@ -211,7 +258,8 @@ def _write_json(path: Path, value) -> None:
 def _project_dirs(workspace: Path) -> list[Path]:
     return [
         path for path in workspace.iterdir()
-        if path.is_dir() and not path.is_symlink() and (path / "svg_output").is_dir()
+        if path.name != _WORKSPACE_SKILL_LINK and not path.is_symlink()
+        and path.is_dir() and (path / "svg_output").is_dir()
     ]
 
 
@@ -302,7 +350,7 @@ class HarnessPptEngine(PptGenerationEngine):
 
     def _run_harness(
         self, cwd: Path, brief: str, event: Event, activity: _Activity | None = None,
-        *, bridge: NotebookRetrievalBridge | None = None,
+        *, slide_count: int | None = None, bridge: NotebookRetrievalBridge | None = None,
         on_citations: Callable[[list[dict], int], None] | None = None,
     ) -> str:
         check_cancelled(event)
@@ -314,7 +362,9 @@ class HarnessPptEngine(PptGenerationEngine):
             if bridge is not None:
                 bridge.suspend_model_slot = suspend_slot
             try:
-                return self._invoke_worker(cwd, brief, event, activity, skill_dir, service, bridge, on_citations)
+                return self._invoke_worker(
+                    cwd, brief, event, activity, skill_dir, service, bridge, on_citations, slide_count=slide_count,
+                )
             except PresentationGenerationError as exc:
                 if event.is_set():
                     raise PresentationCancelled from None
@@ -341,29 +391,44 @@ class HarnessPptEngine(PptGenerationEngine):
             check_cancelled(event)
             raise PresentationGenerationError("ppt_harness_failed", _RUN_ERROR) from None
 
+    def _effective_timeout_seconds(self, *, slide_count: int | None = None) -> float:
+        hard_timeout = float(self._settings.ppt_harness_timeout_seconds)
+        if slide_count is None or slide_count <= 0:
+            return hard_timeout
+        estimated = _BASE_GENERATION_TIMEOUT_SECONDS + _PER_SLIDE_TIMEOUT_SECONDS * slide_count
+        return min(hard_timeout, max(_SINGLE_TASK_TIMEOUT_FLOOR_SECONDS, estimated))
+
     def _invoke_worker(
         self, cwd: Path, brief: str, event: Event, activity: _Activity | None, skill_dir: Path, service,
         bridge: NotebookRetrievalBridge | None, on_citations: Callable[[list[dict], int], None] | None,
+        *, slide_count: int | None = None,
     ) -> str:
         check_cancelled(event)
-        with TemporaryDirectory(dir=cwd, prefix=".dsh-") as temporary:
+        cwd = cwd.resolve()
+        permission_mode = self._settings.ppt_harness_permission_mode
+        hard_timeout = self._effective_timeout_seconds(slide_count=slide_count)
+        with TemporaryDirectory(dir=cwd, prefix=".dsh-") as temporary, _workspace_skill(cwd, skill_dir) as worker_skill:
             home = Path(temporary) / "home"
             home.mkdir()
             patch = Path(temporary) / "skill.patch.yml"
-            _write_skill_patch(patch, skill_dir)
+            _write_skill_patch(patch, skill_dir, permission_mode=permission_mode)
             request = {
                 "provider": "deepseek-official",
                 "model": self._settings.ppt_harness_model.strip() or service.model,
-                "cwd": str(cwd.resolve()),
+                "cwd": str(cwd),
                 "dsh_home": str(home.resolve()),
                 "patches": [str(patch.resolve())],
                 "prompt": f"使用 ppt-master Skill 完成当前目录中的 {brief}。先读取简报，再执行其中的任务。",
-                "request_timeout_seconds": self._settings.ppt_harness_timeout_seconds,
+                "request_timeout_seconds": hard_timeout,
+                "idle_timeout_seconds": min(hard_timeout, float(self._settings.ppt_harness_idle_timeout_seconds)),
             }
             try:
                 with bridge if bridge is not None else nullcontext():
-                    env = _build_worker_env(skill_dir.resolve(), self._settings.ppt_master_python_bin, service, bridge)
-                    result = self._runner(request, env, event, activity or (lambda _stage, _message="": None))
+                    env = _build_worker_env(
+                        worker_skill, self._settings.ppt_master_python_bin, service, bridge,
+                        permission_mode=permission_mode,
+                    )
+                    result = self._runner(request, env, event, activity or (lambda _stage, _message="": False))
             finally:
                 if bridge is not None and on_citations is not None:
                     citations = bridge.retrieved_citations
@@ -397,9 +462,10 @@ image_refs 只可使用素材清单或本次获取的图片文件名。不要创
 {_notebook_guidance(bridge)}
 JSON 结构：{_OUTLINE_SCHEMA}
 """, encoding="utf-8")
-        def activity(stage: str, message: str = "") -> None:
+        def activity(stage: str, message: str = "") -> bool:
             if progress is not None and message and stage in {"", "planning"}:
                 progress(stage, 0, message)
+            return False
 
         raw = self._run_harness(workspace, brief.name, event, activity, bridge=bridge, on_citations=on_citations)
         if bridge is not None:
@@ -426,12 +492,31 @@ JSON 结构：{_OUTLINE_SCHEMA}
         count = 0
         reported: set[str] = set()
 
-        def activity(next_stage: str, message: str = "") -> None:
-            nonlocal stage, count
+        def current_files() -> tuple[Path | None, set[str], dict[Path, tuple[int, int]]]:
             project, current = max(
                 ((project, {name for name in names if _file(project / "svg_output" / name)}) for project in locate()),
                 key=lambda item: len(item[1]), default=(None, set()),
             )
+            signatures = {}
+            if project is not None:
+                for name in current:
+                    path = project / "svg_output" / name
+                    try:
+                        stat = path.stat()
+                    except OSError:
+                        continue
+                    signatures[path] = (stat.st_mtime_ns, stat.st_size)
+            return project, current, signatures
+
+        _, _, previous_signatures = current_files()
+
+        def activity(next_stage: str, message: str = "") -> bool:
+            nonlocal stage, count, previous_signatures
+            project, current, signatures = current_files()
+            changed = any(previous_signatures.get(path) != signature for path, signature in signatures.items())
+            previous_signatures = signatures
+            if progress is None:
+                return changed
             previews = scan_previews(project, current) if scan_previews is not None and project is not None else {}
             if len(current) > count:
                 count = len(current)
@@ -463,6 +548,7 @@ JSON 结构：{_OUTLINE_SCHEMA}
                 progress(stage if allowed else "", count, message)
             for page, preview in previews.items():
                 progress(stage, count, previews={page: preview})
+            return changed
 
         return activity
 
@@ -592,7 +678,9 @@ SVG 中的图片只允许引用项目 images/ 中已有或本次获取的原图�
         )
         timed_out = False
         try:
-            self._run_harness(workspace, brief.name, event, activity, bridge=bridge, on_citations=on_citations)
+            self._run_harness(
+                workspace, brief.name, event, activity, slide_count=len(names), bridge=bridge, on_citations=on_citations,
+            )
         except PresentationGenerationError as exc:
             if exc.code != "tool_timeout":
                 raise
@@ -664,7 +752,8 @@ SVG 只可引用 images/ 中已有或本次获取的原图。
 不得改动其他页、其他备注或素材。仅对本页运行整理及原生回退脚本。
 """, encoding="utf-8")
         try:
-            self._run_harness(project, brief.name, event, bridge=bridge, on_citations=on_citations)
+            activity = self._progress(None, {name}, lambda: [project], report_activity=False)
+            self._run_harness(project, brief.name, event, activity, bridge=bridge, on_citations=on_citations)
         finally:
             brief.unlink(missing_ok=True)
             context.unlink(missing_ok=True)
@@ -745,7 +834,10 @@ SVG 只可引用 images/ 中已有或本次获取的原图。
 ```
 """, encoding="utf-8")
             try:
-                self._run_harness(project, brief.name, event, activity, bridge=bridge, on_citations=on_citations)
+                self._run_harness(
+                    project, brief.name, event, activity, slide_count=len(redraw), bridge=bridge,
+                    on_citations=on_citations,
+                )
             finally:
                 brief.unlink(missing_ok=True)
         self._validate_project(project)
