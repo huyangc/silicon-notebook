@@ -81,7 +81,7 @@ _DEEPSEEK_OFFICIAL_URLS = frozenset({"https://api.deepseek.com", "https://api.de
 
 def _build_worker_env(
     skill_dir: Path, python_bin: str, service, bridge: NotebookRetrievalBridge | None = None,
-    *, permission_mode: str = "danger-full-access",
+    *, permission_mode: str = "workspace-write",
 ) -> dict[str, str]:
     env = {key: os.environ[key] for key in _SAFE_ENV if key in os.environ}
     result = {
@@ -103,7 +103,7 @@ def _build_worker_env(
     return result
 
 
-def _write_skill_patch(path: Path, skill_dir: Path, *, permission_mode: str = "danger-full-access") -> None:
+def _write_skill_patch(path: Path, skill_dir: Path, *, permission_mode: str = "workspace-write") -> None:
     # A JSON string is a quoted YAML scalar.
     directory = json.dumps(str(skill_dir.resolve().parent), ensure_ascii=False)
     path.write_text(
@@ -395,7 +395,9 @@ class HarnessPptEngine(PptGenerationEngine):
         hard_timeout = float(self._settings.ppt_harness_timeout_seconds)
         if slide_count is None or slide_count <= 0:
             return hard_timeout
-        estimated = _BASE_GENERATION_TIMEOUT_SECONDS + _PER_SLIDE_TIMEOUT_SECONDS * slide_count
+        base = float(getattr(self._settings, "ppt_harness_base_timeout_seconds", _BASE_GENERATION_TIMEOUT_SECONDS))
+        per_slide = float(getattr(self._settings, "ppt_harness_per_slide_timeout_seconds", _PER_SLIDE_TIMEOUT_SECONDS))
+        estimated = base + per_slide * slide_count
         return min(hard_timeout, max(_SINGLE_TASK_TIMEOUT_FLOOR_SECONDS, estimated))
 
     def _invoke_worker(

@@ -4179,6 +4179,7 @@ SVG。切换视觉风格或画幅前会提示重绘全部页面。勾选「为�
 | Harness 单次运行检索笔记本／获取原图 | `light`：4 次／6 张，`standard`：10 次／12 张，`deep`：18 次／18 张 |
 | Harness 笔记本检索词 | 最多 300 字符 |
 | Harness 单次运行总时长上限 | `PPT_HARNESS_TIMEOUT_SECONDS`（默认 2,400 秒，大于 30 且不超过 7,200） |
+| Harness 分页超时预算 | `PPT_HARNESS_BASE_TIMEOUT_SECONDS`（默认 300 秒，0 至 3,600）+ 每绘制页 `PPT_HARNESS_PER_SLIDE_TIMEOUT_SECONDS`（默认 240 秒，大于 0 且不超过 1,800），受总时长上限约束 |
 | Harness 空闲超时 | `PPT_HARNESS_IDLE_TIMEOUT_SECONDS`（默认 300 秒，大于 15 且不超过 1,800，受本次运行预算约束） |
 
 ### 深度报告生命周期与执行护栏
