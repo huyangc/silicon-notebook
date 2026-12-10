@@ -5664,13 +5664,16 @@ Failed jobs report an `error_code` and actionable Chinese `user_message` for out
 or tool timeout (`tool_timeout`). The dialog shows the full reason, and reported page
 numbers identify drawing or quality failures when available.
 
-Harness planning and single-slide adjustments use the configured run ceiling. Generation
-and framework changes use the smaller of that ceiling and a budget of 300 seconds plus
-240 seconds per page to draw, with a 600-second floor on the page-based budget. A streaming
-heartbeat, tool activity, or a new or modified expected SVG resets the idle timer. Heartbeats
-carry no user content and do not add entries to `activity_log`. Reaching the idle or total
-timeout stops the worker with `tool_timeout`. Initial generation can still export after a
-timeout if all expected SVGs are already present and pass deterministic checks.
+Harness planning and single-slide adjustments use the configured `PPT_HARNESS_TIMEOUT_SECONDS`
+ceiling. Generation and framework changes compute a page-based budget from
+`PPT_HARNESS_BASE_TIMEOUT_SECONDS` plus `PPT_HARNESS_PER_SLIDE_TIMEOUT_SECONDS` per page to draw
+(with a 600-second floor when the ceiling allows it), bounded by `PPT_HARNESS_TIMEOUT_SECONDS`.
+A streaming heartbeat, tool activity, or a new or modified expected SVG resets the idle timer,
+and the idle timer is suspended while a model response is actively streaming (leaving the total
+run ceiling authoritative). Heartbeats carry no user content and do not add entries to
+`activity_log`. Reaching the idle or total timeout stops the worker with `tool_timeout`. Initial
+generation can still export after a timeout if all expected SVGs are already present and pass
+deterministic checks.
 
 For a completed job, its creator can submit `POST /{presentation_id}/slides/{page_number}/revise`
 to start an adjustment (202, stage `revising`). The request takes an `instruction`, an optional

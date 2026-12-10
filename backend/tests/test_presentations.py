@@ -743,7 +743,7 @@ def test_harness_worker_streams_content_free_activity_and_closes(monkeypatch, ca
     ]
     assert [json.loads(line) for line in capsys.readouterr().out.splitlines()] == [
         {"type": "activity", "stage": activities[0][0], "message": activities[0][1]},
-        {"type": "heartbeat"},
+        {"type": "heartbeat", "model_pending": False},
         *({"type": "activity", "stage": stage, "message": message} for stage, message in activities[1:]),
         {"type": "done", "final_response": "完成", "finish_reason": "stop"},
     ]
@@ -753,11 +753,13 @@ def test_harness_worker_throttles_heartbeats_on_non_tool_notifications(monkeypat
     ticks = iter([10.0, 11.0, 14.9, 15.0])
     monkeypatch.setattr(harness_worker, "monotonic", lambda: next(ticks))
     monkeypatch.setattr(harness_worker, "_last_heartbeat", 0.0)
+    monkeypatch.setattr(harness_worker, "_model_pending", False)
     for payload in ({"event": {"type": "assistant/delta", "text": "private"}}, {},
                     {"event": {"type": "reasoning/delta", "text": "private"}}, {"event": {"type": "step/start"}}):
         assert harness_worker._notify(SimpleNamespace(payload=payload)) is None
     assert [json.loads(line) for line in capsys.readouterr().out.splitlines()] == [
-        {"type": "heartbeat"}, {"type": "heartbeat"},
+        {"type": "heartbeat", "model_pending": False},
+        {"type": "heartbeat", "model_pending": True},
     ]
 
 
@@ -2930,3 +2932,55 @@ def test_harness_page_timeout_respects_operator_settings(harness_presentation):
     engine = job.engine(lambda *_: "")
     assert engine._effective_timeout_seconds(slide_count=3) == 2700.0
     assert engine._effective_timeout_seconds(slide_count=10) == 3600.0
+
+
+def test_harness_worker_suspends_idle_timeout_while_model_streams(tmp_path, monkeypatch):
+    from app.services.presentations import harness_engine, harness_worker
+
+    emitted = []
+    monkeypatch.setattr(harness_worker, "_send", emitted.append)
+    monkeypatch.setattr(harness_worker, "_last_heartbeat", 0.0)
+    monkeypatch.setattr(harness_worker, "_model_pending", False)
+    harness_worker._notify(SimpleNamespace(payload={"event": {"type": "request/context"}}))
+    harness_worker._notify(SimpleNamespace(payload={"event": {"type": "step/end"}}))
+    assert emitted == [
+        {"type": "heartbeat", "model_pending": True},
+        {"type": "heartbeat", "model_pending": False},
+    ]
+
+    class _SlowStreamingProc:
+        pid = 999998
+        returncode = 0
+
+        def __init__(self):
+            self.stdin = io.StringIO()
+            self._lines = iter([
+                json.dumps({"type": "heartbeat", "model_pending": True}) + "\n",
+                "DELAY",
+                json.dumps({"type": "heartbeat", "model_pending": False}) + "\n",
+                json.dumps({"type": "done", "finish_reason": "completed", "final_response": "OK"}) + "\n",
+            ])
+            self.stdout = self
+
+        def __iter__(self):
+            for item in self._lines:
+                if item == "DELAY":
+                    time.sleep(0.25)
+                    continue
+                yield item
+
+        def close(self):
+            pass
+
+        def poll(self):
+            return 0
+
+        def wait(self):
+            return 0
+
+    monkeypatch.setattr(harness_engine.subprocess, "Popen", lambda *args, **kwargs: _SlowStreamingProc())
+    result = harness_engine._run_worker(
+        {"cwd": str(tmp_path), "request_timeout_seconds": 3.0, "idle_timeout_seconds": 0.1},
+        {}, threading.Event(), lambda *_: False,
+    )
+    assert result == "OK"
