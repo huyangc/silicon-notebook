@@ -584,6 +584,7 @@ def test_harness_recompiles_download_after_worker_exports_a_draft(harness_presen
 ])
 def test_harness_timeout_recovers_only_valid_complete_decks(harness_presentation, complete, contents, failure):
     job = harness_presentation
+    job.settings.ppt_harness_max_continuations = 0
 
     def run(_request, _env, _event, _activity):
         project = _harness_project(job, contents=contents)
@@ -2984,3 +2985,302 @@ def test_harness_worker_suspends_idle_timeout_while_model_streams(tmp_path, monk
         {}, threading.Event(), lambda *_: False,
     )
     assert result == "OK"
+
+
+def test_harness_plan_recovers_valid_outline_on_timeout(harness_presentation):
+    job = harness_presentation
+
+    def run_valid(_request, _env, _event, _activity):
+        (job.workspace / "outline.json").write_text(job.outline.model_dump_json(), encoding="utf-8")
+        raise PresentationGenerationError("tool_timeout", "生成超时")
+
+    outline = job.engine(run_valid).plan(job.workspace, "nb-1", job.source, job.config, job.event)
+    assert [slide.title for slide in outline.slides] == ["封面", "内容"]
+    assert all(slide.slide_id for slide in outline.slides)
+
+    (job.workspace / "outline.json").write_text("{truncated", encoding="utf-8")
+
+    def run_broken(_request, _env, _event, _activity):
+        raise PresentationGenerationError("tool_timeout", "生成超时")
+
+    with pytest.raises(PresentationGenerationError, match="tool_timeout"):
+        job.engine(run_broken).plan(job.workspace, "nb-1", job.source, job.config, job.event)
+
+
+def test_harness_generate_continues_after_timeout_and_preserves_valid_slides(harness_presentation):
+    job = harness_presentation
+    outline = PresentationOutline.model_validate({"title": "续跑演示", "slides": [
+        {"page_number": 1, "slide_id": "s1", "role": "cover", "title": "封面", "speaker_notes": "备注一"},
+        {"page_number": 2, "slide_id": "s2", "role": "content", "title": "核心", "speaker_notes": "备注二"},
+        {"page_number": 3, "slide_id": "s3", "role": "ending", "title": "总结", "speaker_notes": "备注三"},
+    ]})
+    calls: list[str] = []
+    progress_events: list[tuple[str, int, str]] = []
+
+    def run(_request, _env, _event, _activity):
+        brief = (job.workspace / "generate_brief.md").read_text(encoding="utf-8")
+        calls.append(brief)
+        attempt = len(calls)
+        if attempt == 1:
+            project = job.adapter.init_workspace(job.workspace, "presentation", job.config.canvas_format)
+            (project / "svg_output" / slide_name(outline.slides[0])).write_text(
+                _harness_svg(outline.slides[0]), encoding="utf-8",
+            )
+            (project / "svg_output" / slide_name(outline.slides[1])).write_text("<svg truncated", encoding="utf-8")
+            raise PresentationGenerationError("tool_timeout", "超时")
+        project = job.workspace / "presentation"
+        if attempt == 2:
+            assert "不要重新运行 project_manager.py init" in brief
+            assert "01_cover.svg" in brief
+            assert "02_content.svg, 03_ending.svg" in brief
+            assert not (project / "svg_output" / slide_name(outline.slides[1])).exists()
+            (project / "svg_output" / slide_name(outline.slides[1])).write_text(
+                _harness_svg(outline.slides[1]), encoding="utf-8",
+            )
+            # Simulate killing mid-write while accidentally editing an earlier valid page.
+            (project / "svg_output" / slide_name(outline.slides[0])).write_text("<svg broken", encoding="utf-8")
+            raise PresentationGenerationError("tool_timeout", "超时")
+        assert attempt == 3
+        assert "01_cover.svg, 02_content.svg" in brief
+        assert "03_ending.svg" in brief
+        assert "封面" in (project / "svg_output" / slide_name(outline.slides[0])).read_text(encoding="utf-8")
+        (project / "svg_output" / slide_name(outline.slides[2])).write_text(
+            _harness_svg(outline.slides[2]), encoding="utf-8",
+        )
+        return "完成"
+
+    path, previews = job.engine(run).generate(
+        job.workspace, job.source, job.config, outline, job.event,
+        lambda stage, count, message="", previews=None: progress_events.append((stage, count, message)),
+    )
+    assert len(calls) == 3
+    assert previews.keys() == {1, 2, 3}
+    deck = Presentation(path)
+    assert len(deck.slides) == 3
+    assert [slide.notes_slide.notes_text_frame.text for slide in deck.slides] == ["备注一", "备注二", "备注三"]
+    assert any("已保留 1 / 3 页" in msg and "第 1/3 次续跑" in msg for _, _, msg in progress_events)
+    assert any("已保留 2 / 3 页" in msg and "第 2/3 次续跑" in msg for _, _, msg in progress_events)
+
+
+def test_harness_generate_continues_to_repair_quality_errors_after_timeout(harness_presentation):
+    job = harness_presentation
+    job.adapter.quality_errors = {"02_content.svg": ["text overflow outside bounds"]}
+    calls: list[str] = []
+    progress_events: list[tuple[str, int, str]] = []
+
+    def run(_request, _env, _event, _activity):
+        brief = (job.workspace / "generate_brief.md").read_text(encoding="utf-8")
+        calls.append(brief)
+        if len(calls) == 1:
+            _harness_project(job)
+            raise PresentationGenerationError("tool_timeout", "超时")
+        assert "text overflow outside bounds" in brief
+        assert "不要重新运行 project_manager.py init" in brief
+        job.adapter.quality_errors = {}
+        return "完成"
+
+    path, previews = job.engine(run).generate(
+        job.workspace, job.source, job.config, job.outline, job.event,
+        lambda stage, count, message="", previews=None: progress_events.append((stage, count, message)),
+    )
+    assert len(calls) == 2
+    assert previews.keys() == {1, 2}
+    assert len(Presentation(path).slides) == 2
+    assert any(stage == "repairing" and "修复版面质量问题" in msg for stage, _, msg in progress_events)
+
+
+@pytest.mark.parametrize(("max_continuations", "draw_on_second", "expected_calls"), [
+    (3, False, 2),
+    (1, True, 2),
+])
+def test_harness_generate_stops_without_progress_or_at_continuation_limit(
+    harness_presentation, max_continuations, draw_on_second, expected_calls,
+):
+    job = harness_presentation
+    job.settings.ppt_harness_max_continuations = max_continuations
+    outline = PresentationOutline.model_validate({"title": "上限测试", "slides": [
+        {"page_number": 1, "slide_id": "s1", "role": "cover", "title": "封面"},
+        {"page_number": 2, "slide_id": "s2", "role": "content", "title": "内容"},
+        {"page_number": 3, "slide_id": "s3", "role": "ending", "title": "结束"},
+    ]})
+    calls = 0
+
+    def run(_request, _env, _event, _activity):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            project = job.adapter.init_workspace(job.workspace, "presentation", job.config.canvas_format)
+            (project / "svg_output" / slide_name(outline.slides[0])).write_text(
+                _harness_svg(outline.slides[0]), encoding="utf-8",
+            )
+        elif calls == 2 and draw_on_second:
+            project = job.workspace / "presentation"
+            (project / "svg_output" / slide_name(outline.slides[1])).write_text(
+                _harness_svg(outline.slides[1]), encoding="utf-8",
+            )
+        raise PresentationGenerationError("tool_timeout", "超时")
+
+    with pytest.raises(PresentationGenerationError) as exc_info:
+        job.engine(run).generate(
+            job.workspace, job.source, job.config, outline, job.event, lambda *_a, **_kw: None,
+        )
+    assert exc_info.value.code == "tool_timeout"
+    assert "已保留当前已完成页面" in exc_info.value.message
+    assert calls == expected_calls
+    assert (job.workspace / "presentation" / "svg_output" / slide_name(outline.slides[0])).is_file()
+
+
+def test_harness_retry_resumes_from_preserved_partial_slides(world, harness_presentation, monkeypatch):
+    job = harness_presentation
+    job.settings.ppt_harness_max_continuations = 0
+    jobs = world.repo._runtime.presentations
+    outline = PresentationOutline.model_validate({"title": "断点重试", "slides": [
+        {"page_number": 1, "slide_id": "s1", "role": "cover", "title": "封面", "speaker_notes": "首段"},
+        {"page_number": 2, "slide_id": "s2", "role": "content", "title": "内容", "speaker_notes": "次段"},
+    ]})
+    attempts = 0
+    briefs: list[str] = []
+
+    def run(request, _env, _event, _activity):
+        nonlocal attempts
+        workspace = Path(request["cwd"])
+        if (workspace / "plan_brief.md").exists() and not (workspace / "generate_brief.md").exists():
+            return outline.model_dump_json()
+        attempts += 1
+        brief = (workspace / "generate_brief.md").read_text(encoding="utf-8")
+        briefs.append(brief)
+        if attempts == 1:
+            project = job.adapter.init_workspace(workspace, "presentation", job.config.canvas_format)
+            (project / "svg_output" / slide_name(outline.slides[0])).write_text(
+                _harness_svg(outline.slides[0]), encoding="utf-8",
+            )
+            (project / "svg_output" / slide_name(outline.slides[1])).write_text("<svg corrupt", encoding="utf-8")
+            (workspace / "stale.tmp").write_text("stale", encoding="utf-8")
+            raise PresentationGenerationError("tool_timeout", "超时")
+        project = workspace / "presentation"
+        assert "不要重新运行 project_manager.py init" in brief
+        assert "01_cover.svg" in brief and "02_content.svg" in brief
+        assert not (workspace / "stale.tmp").exists()
+        assert not (project / "svg_output" / slide_name(outline.slides[1])).exists()
+        (project / "svg_output" / slide_name(outline.slides[1])).write_text(
+            _harness_svg(outline.slides[1]), encoding="utf-8",
+        )
+        return "完成"
+
+    engine = HarnessPptEngine(
+        settings=job.settings, models=SimpleNamespace(registry=job.registry), adapter=job.adapter,
+        source_files=SimpleNamespace(storage_dir=world.storage), sources=SimpleNamespace(image_asset_rows=lambda _ids: []),
+        asset_reader=None, runner=run,
+    )
+    monkeypatch.setattr(jobs, "_engine", engine)
+    monkeypatch.setattr("app.services.presentations.jobs.harness_sdk_available", lambda: True)
+
+    job_id = _start(world, generation_flow="direct")
+    failed = _await(world, job_id, "failed")
+    assert failed["error_code"] == "tool_timeout"
+    assert "已保留当前已完成页面" in failed["user_message"]
+
+    retried_resp = world.client.post(f"{world.base}/{job_id}/retry", headers=world.owner)
+    assert retried_resp.status_code == 202, retried_resp.text
+    retried = retried_resp.json()
+    assert (retried["status"], retried["stage"], retried["completed_pages"], retried["total_pages"]) == (
+        "generating", "drawing", 1, 2,
+    )
+    done = _await(world, job_id, "done")
+    assert done["download_ready"] is True
+    assert attempts == 2
+    assert any("已保留上次完成的 1 / 2 页" in entry["message"] for entry in done["activity_log"])
+
+
+def test_harness_retry_with_all_valid_slides_exports_without_reinvoking_harness(world, harness_presentation, monkeypatch):
+    job = harness_presentation
+    job.settings.ppt_harness_max_continuations = 0
+    jobs = world.repo._runtime.presentations
+    outline = job.outline
+    generate_calls = 0
+
+    def run(request, _env, _event, _activity):
+        nonlocal generate_calls
+        workspace = Path(request["cwd"])
+        if (workspace / "plan_brief.md").exists() and not (workspace / "generate_brief.md").exists():
+            return outline.model_dump_json()
+        generate_calls += 1
+        project = job.adapter.init_workspace(workspace, "presentation", job.config.canvas_format)
+        for slide in outline.slides:
+            (project / "svg_output" / slide_name(slide)).write_text(_harness_svg(slide), encoding="utf-8")
+            (project / "notes" / Path(slide_name(slide)).with_suffix(".md")).write_text(
+                slide.speaker_notes, encoding="utf-8",
+            )
+        return "完成"
+
+    job.adapter.export_error = PptMasterToolError("transient export failure")
+    engine = HarnessPptEngine(
+        settings=job.settings, models=SimpleNamespace(registry=job.registry), adapter=job.adapter,
+        source_files=SimpleNamespace(storage_dir=world.storage), sources=SimpleNamespace(image_asset_rows=lambda _ids: []),
+        asset_reader=None, runner=run,
+    )
+    monkeypatch.setattr(jobs, "_engine", engine)
+    monkeypatch.setattr("app.services.presentations.jobs.harness_sdk_available", lambda: True)
+
+    job_id = _start(world, generation_flow="direct")
+    failed = _await(world, job_id, "failed")
+    assert failed["error_code"] == "pptx_export_failed"
+    assert generate_calls == 1
+
+    job.adapter.export_error = None
+    retried_resp = world.client.post(f"{world.base}/{job_id}/retry", headers=world.owner)
+    assert retried_resp.status_code == 202
+    assert retried_resp.json()["completed_pages"] == 2
+    done = _await(world, job_id, "done")
+    assert done["download_ready"] is True
+    assert generate_calls == 1
+
+
+def test_harness_framework_update_continues_after_timeout_preserving_kept_bytes(harness_presentation):
+    job = harness_presentation
+    outline = PresentationOutline.model_validate({"title": "框架续跑", "slides": [
+        {"page_number": 1, "slide_id": "s1", "role": "cover", "title": "保留封面", "speaker_notes": "一"},
+        {"page_number": 2, "slide_id": "s2", "role": "content", "title": "旧内容A", "speaker_notes": "二"},
+        {"page_number": 3, "slide_id": "s3", "role": "ending", "title": "旧结束", "speaker_notes": "三"},
+    ]})
+    project = job.adapter.init_workspace(job.workspace, "presentation", job.config.canvas_format)
+    for slide in outline.slides:
+        (project / "svg_output" / slide_name(slide)).write_text(_harness_svg(slide), encoding="utf-8")
+    kept_bytes = (project / "svg_output" / slide_name(outline.slides[0])).read_bytes() + b"\n"
+    (project / "svg_output" / slide_name(outline.slides[0])).write_bytes(kept_bytes)
+
+    new_outline = outline.model_copy(update={"slides": [
+        outline.slides[0],
+        outline.slides[1].model_copy(update={"title": "新内容A"}),
+        outline.slides[2].model_copy(update={"title": "新结束"}),
+    ]})
+    briefs: list[str] = []
+    activities: list[str] = []
+
+    def run(_request, _env, _event, _activity):
+        brief = (project / "framework_brief.md").read_text(encoding="utf-8")
+        briefs.append(brief)
+        if len(briefs) == 1:
+            assert "02_content.svg" in brief and "03_ending.svg" in brief
+            (project / "svg_output" / "02_content.svg").write_text(
+                _harness_svg(new_outline.slides[1]), encoding="utf-8",
+            )
+            raise PresentationGenerationError("tool_timeout", "超时")
+        assert "02_content.svg" in brief and "03_ending.svg" in brief
+        assert "已保留在 svg_output/ 中" in brief
+        (project / "svg_output" / "03_ending.svg").write_text(
+            _harness_svg(new_outline.slides[2]), encoding="utf-8",
+        )
+        return "完成"
+
+    pptx, previews, reused = job.engine(run).update_framework(
+        project, old_config=job.config, new_config=job.config, old_outline=outline, new_outline=new_outline,
+        source=job.source, extra_evidence_by_slide={}, event=job.event, progress=lambda *_: None,
+        on_activity=activities.append,
+    )
+    assert len(briefs) == 2
+    assert reused == {1: True, 2: False, 3: False}
+    assert (project / "svg_output" / slide_name(outline.slides[0])).read_bytes() == kept_bytes
+    assert previews.keys() == {1, 2, 3}
+    assert len(Presentation(pptx).slides) == 3
+    assert any("已保留 1 / 2 页重绘结果" in msg for msg in activities)

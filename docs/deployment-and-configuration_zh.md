@@ -681,7 +681,7 @@ Harness 使用 `model-services.toml` 中分配给 `report_section` 的服务地�
 生成和修改文稿框架时，会按 `PPT_HARNESS_BASE_TIMEOUT_SECONDS`（默认 300 秒）与每页
 `PPT_HARNESS_PER_SLIDE_TIMEOUT_SECONDS`（默认 240 秒）计算分页预算，并受总时长上限约束。
 `PPT_HARNESS_IDLE_TIMEOUT_SECONDS` 默认 300 秒。连续达到该时长都没有心跳、工具活动或预期 SVG 文件更新时，
-运行会提前结束。空闲预算受本次运行的总时长预算约束。
+运行会提前结束。空闲预算受本次运行的总时长预算约束。`PPT_HARNESS_MAX_CONTINUATIONS` 控制单次绘制或框架调整超时后的自动续跑轮数（默认 3，可设为 0 至 10）；每轮仅在上轮有新页面完成或质量错误减少时继续。
 
 原有引擎同时需要 `report_outline` 和 `report_section`。`PPT_MASTER_MAX_REPAIR_ROUNDS`、
 `PPT_MASTER_PLAN_MAX_TOKENS` 和 `PPT_MASTER_SVG_MAX_TOKENS` 分别设置修复轮数、

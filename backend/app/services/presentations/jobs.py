@@ -542,6 +542,7 @@ class PresentationJobs:
                 )
             )
             slides = []
+            completed_pages = 0
             reopen_outline = False
             if has_reusable_outline:
                 config = PresentationStyleConfig.model_validate(meta["style_config"])
@@ -556,15 +557,24 @@ class PresentationJobs:
                     detail = PresentationDetail.model_validate(meta)
                     reopen_outline = True
                 else:
-                    slides = _initial_slides(PresentationOutline.model_validate(outline), config)
+                    outline_model = PresentationOutline.model_validate(outline)
+                    slides = _initial_slides(outline_model, config)
                     workspace.mkdir(parents=True, exist_ok=True)
-                    for child in workspace.iterdir():
-                        if child == images:
-                            continue
-                        if child.is_symlink() or not child.is_dir():
-                            child.unlink()
-                        else:
-                            shutil.rmtree(child)
+                    preserved = (
+                        self._engine.prepare_resumable_workspace(workspace, config, outline_model)
+                        if isinstance(self._engine, HarnessPptEngine) else None
+                    )
+                    if preserved is not None:
+                        _, valid_names = preserved
+                        completed_pages = len(valid_names)
+                    else:
+                        for child in workspace.iterdir():
+                            if child == images:
+                                continue
+                            if child.is_symlink() or not child.is_dir():
+                                child.unlink()
+                            else:
+                                shutil.rmtree(child)
                     status, stage, total_pages = "generating", "drawing", len(outline["slides"])
             else:
                 if workspace.is_symlink():
@@ -576,10 +586,11 @@ class PresentationJobs:
                 outline = None
             if not reopen_outline:
                 self._update(
-                    directory, meta, status=status, stage=stage, completed_pages=0, total_pages=total_pages,
-                    outline=outline, error_code="", user_message="", download_ready=False, slides=slides,
-                    pptx_filename="", pptx_path="", preview_paths={}, preview_hashes={}, revision_notice="",
-                    activity_log=[], run_started_at=_now(),
+                    directory, meta, status=status, stage=stage, completed_pages=completed_pages,
+                    total_pages=total_pages, outline=outline, error_code="", user_message="",
+                    download_ready=False, slides=slides, pptx_filename="", pptx_path="",
+                    preview_paths={}, preview_hashes={}, revision_notice="", activity_log=[],
+                    run_started_at=_now(),
                 )
                 detail = self._launch(directory, meta, None)
         publish_snapshot(user_id)

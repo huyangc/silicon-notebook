@@ -5608,7 +5608,9 @@ The caller can run up to two planning or rendering jobs at once.
 
 `POST /api/notebooks/{notebook_id}/presentations/{presentation_id}/retry` returns 202 and retries a failed
 or cancelled task under its existing ID. A saved outline with all referenced images available resumes at
-`generating` / `drawing`. Otherwise, the task restarts at `planning` and follows its configured generation flow.
+`generating` / `drawing`; when using DeepSeek Harness, any valid partial SVGs already in the workspace are
+validated and preserved (while pruning broken SVGs and stale outputs) so rendering continues from remaining
+pages or quality repair instead of redrawing from page 1. Otherwise, the task restarts at `planning` and follows its configured generation flow.
 When confirming or retrying a saved outline, rendering uses the stored source snapshot
 if the original answer is unavailable. A new planning attempt still requires the answer.
 Retrying a task in another status or with an active worker returns 409.
@@ -5640,9 +5642,15 @@ Harness SVGs can reference raster images in the project's local image directory,
 copied during earlier runs. This leaves the reviewed outline's image assignments intact.
 The service validates and normalizes authored SVGs, runs its own final quality check, then
 compiles the downloadable PPTX from the verified SVGs and approved notes. Drawing progress counts existing expected
-SVGs. Checking requires at least one expected SVG and exporting requires all of them. If the
-Harness run times out with all expected SVGs present, the service validates and checks them,
-then compiles the PPTX from the verified pages and approved notes if those checks pass.
+SVGs. Checking requires at least one expected SVG and exporting requires all of them. If Harness outline
+planning times out after writing a valid `outline.json`, the service accepts that outline. If a Harness
+generation or framework-update run times out, the service validates and retains completed valid SVGs
+(restoring previously valid slides damaged mid-write and pruning broken SVGs), carries forward the remaining
+autonomous retrieval budget, and starts a fresh short-context Harness session to finish missing slides or
+repair blocking quality errors for up to `PPT_HARNESS_MAX_CONTINUATIONS` rounds, stopping early if a round
+makes no forward progress and preserving valid pages for a later retry. If all expected SVGs are already
+present and pass quality checks on timeout, the service compiles the PPTX from the verified pages and
+approved notes directly.
 Legacy outline planning retries once with
 model thinking disabled if the initial call or format validation fails. SVG drawing
 uses thinking disabled and retries the page if the model call or structural validation fails.
@@ -5731,6 +5739,7 @@ and a dismissible Chinese `revision_notice`.
 | Hard ceiling per Harness run | `PPT_HARNESS_TIMEOUT_SECONDS` (default 2,400 seconds, greater than 30 and at most 7,200) |
 | Harness page-based timeout budget | `PPT_HARNESS_BASE_TIMEOUT_SECONDS` (default 300 seconds, 0 to 3,600) + `PPT_HARNESS_PER_SLIDE_TIMEOUT_SECONDS` (default 240 seconds, greater than 0 and at most 1,800) per drawn slide, bounded by `PPT_HARNESS_TIMEOUT_SECONDS` |
 | Harness idle timeout | `PPT_HARNESS_IDLE_TIMEOUT_SECONDS` (default 300 seconds, greater than 15 and at most 1,800, capped by the run budget) |
+| Automatic Harness timeout continuations | `PPT_HARNESS_MAX_CONTINUATIONS` (default 3, configurable from 0 to 10; continues only on forward progress) |
 
 ### Deep Report lifecycle and execution limits
 

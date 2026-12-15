@@ -848,7 +848,9 @@ budget within that ceiling using `PPT_HARNESS_BASE_TIMEOUT_SECONDS` (default 300
 plus `PPT_HARNESS_PER_SLIDE_TIMEOUT_SECONDS` (default 240 seconds) per drawn slide.
 `PPT_HARNESS_IDLE_TIMEOUT_SECONDS` defaults to 300 seconds and ends a run after that long
 without a heartbeat, tool activity, or progress writing an expected SVG. The idle budget
-is capped by the run's total budget.
+is capped by the run's total budget. `PPT_HARNESS_MAX_CONTINUATIONS` sets the maximum
+automatic continuation rounds after a timeout during deck generation or framework updates
+(default 3, configurable from 0 to 10), continuing only when the previous round made forward progress.
 
 The legacy engine requires both `report_outline` and `report_section`. Its repair
 budget and requested output budgets are configured through
