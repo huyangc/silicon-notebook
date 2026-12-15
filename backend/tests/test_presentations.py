@@ -3284,3 +3284,97 @@ def test_harness_framework_update_continues_after_timeout_preserving_kept_bytes(
     assert previews.keys() == {1, 2, 3}
     assert len(Presentation(pptx).slides) == 3
     assert any("已保留 1 / 2 页重绘结果" in msg for msg in activities)
+
+
+def test_harness_continuation_discards_damaged_project_image_and_invalidates_dependent_slide(harness_presentation):
+    job = harness_presentation
+    calls = 0
+
+    def run(_request, _env, _event, _activity):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            project = job.adapter.init_workspace(job.workspace, "presentation", job.config.canvas_format)
+            (project / "images" / "broken.png").write_bytes(b"truncated-png")
+            (project / "svg_output" / slide_name(job.outline.slides[0])).write_text(
+                _harness_svg(job.outline.slides[0]), encoding="utf-8",
+            )
+            (project / "svg_output" / slide_name(job.outline.slides[1])).write_text(
+                _harness_svg(job.outline.slides[1], '<image href="../images/broken.png" width="20" height="12" />'),
+                encoding="utf-8",
+            )
+            raise PresentationGenerationError("tool_timeout", "超时")
+        project = job.workspace / "presentation"
+        assert not (project / "images" / "broken.png").exists()
+        assert (project / "svg_output" / slide_name(job.outline.slides[0])).is_file()
+        assert not (project / "svg_output" / slide_name(job.outline.slides[1])).exists()
+        (project / "svg_output" / slide_name(job.outline.slides[1])).write_text(
+            _harness_svg(job.outline.slides[1]), encoding="utf-8",
+        )
+        return "完成"
+
+    path, previews = job.engine(run).generate(
+        job.workspace, job.source, job.config, job.outline, job.event, lambda *_a, **_kw: None,
+    )
+    assert calls == 2
+    assert previews.keys() == {1, 2}
+    assert len(Presentation(path).slides) == 2
+
+
+def test_harness_retry_preserves_staged_retrieval_citations_and_image_count(world, harness_presentation, monkeypatch):
+    job = harness_presentation
+    job.settings.ppt_harness_max_continuations = 0
+    jobs = world.repo._runtime.presentations
+    outline = job.outline
+    retrieved = [{
+        "label": "[9]", "source_id": "src-ret", "element_id": "el-ret",
+        "source_file_name": "补充文档.pdf", "location_label": "第 3 页", "quoted_span": "超时前检索到的关键数据",
+    }]
+
+    class _RecordingHarnessEngine(HarnessPptEngine):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.attempts = 0
+
+        def generate(
+            self, workspace, source, config, outline, event, progress, *,
+            notebook_id="", user_id="", on_citations=None, on_activity=None,
+        ):
+            self.attempts += 1
+            if self.attempts == 1:
+                assert on_citations is not None
+                on_citations(retrieved, 1)
+                project = job.adapter.init_workspace(workspace, "presentation", config.canvas_format)
+                for slide in outline.slides:
+                    (project / "svg_output" / slide_name(slide)).write_text(_harness_svg(slide), encoding="utf-8")
+                raise PresentationGenerationError("tool_timeout", "超时")
+            return super().generate(
+                workspace, source, config, outline, event, progress,
+                notebook_id=notebook_id, user_id=user_id, on_citations=on_citations, on_activity=on_activity,
+            )
+
+    def run(request, _env, _event, _activity):
+        workspace = Path(request["cwd"])
+        if (workspace / "plan_brief.md").exists() and not (workspace / "generate_brief.md").exists():
+            return outline.model_dump_json()
+        raise AssertionError("resumed complete valid deck should export without re-running harness")
+
+    engine = _RecordingHarnessEngine(
+        settings=job.settings, models=SimpleNamespace(registry=job.registry), adapter=job.adapter,
+        source_files=SimpleNamespace(storage_dir=world.storage), sources=SimpleNamespace(image_asset_rows=lambda _ids: []),
+        asset_reader=None, runner=run,
+    )
+    monkeypatch.setattr(jobs, "_engine", engine)
+    monkeypatch.setattr("app.services.presentations.jobs.harness_sdk_available", lambda: True)
+
+    job_id = _start(world, generation_flow="direct")
+    failed = _await(world, job_id, "failed")
+    assert failed["error_code"] == "tool_timeout"
+    assert all(c["quoted_span"] != "超时前检索到的关键数据" for c in failed["source_materials"]["citations"])
+
+    retried = world.client.post(f"{world.base}/{job_id}/retry", headers=world.owner)
+    assert retried.status_code == 202
+    done = _await(world, job_id, "done")
+    assert done["download_ready"] is True
+    assert done["source_materials"]["image_count"] == 1
+    assert any(c["quoted_span"] == "超时前检索到的关键数据" for c in done["source_materials"]["citations"])
