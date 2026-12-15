@@ -273,6 +273,19 @@ def _file(path: Path) -> bool:
     return path.is_file() and not path.is_symlink()
 
 
+def _verified_image_size(path: Path) -> tuple[int, int] | None:
+    if not _file(path) or path.suffix.lower() not in _IMAGE_FORMATS:
+        return None
+    try:
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), "rb") as source:
+            with Image.open(source, formats=[_IMAGE_FORMATS[path.suffix.lower()]]) as image:
+                size = image.size
+                image.verify()
+        return size
+    except (OSError, SyntaxError, Image.DecompressionBombError):
+        return None
+
+
 def _project_allowed_images(images_dir: Path, slide_refs: list[str]) -> set[str]:
     allowed = {f"../images/{name}" for name in slide_refs}
     if images_dir.is_dir() and not images_dir.is_symlink():
@@ -625,6 +638,17 @@ JSON 结构：{_OUTLINE_SCHEMA}
             raise PresentationGenerationError("svg_quality_failed", _QUALITY_ERROR)
 
     @staticmethod
+    def _prune_invalid_project_images(project: Path) -> None:
+        images_dir = project / "images"
+        if not images_dir.is_dir() or images_dir.is_symlink():
+            return
+        for path in images_dir.iterdir():
+            if path.is_symlink():
+                path.unlink(missing_ok=True)
+            elif path.is_file() and path.suffix.lower() in _IMAGE_FORMATS and _verified_image_size(path) is None:
+                path.unlink(missing_ok=True)
+
+    @staticmethod
     def _is_valid_svg(project: Path, slide, canvas_format: str) -> bool:
         path = project / "svg_output" / slide_name(slide)
         try:
@@ -698,6 +722,7 @@ JSON 结构：{_OUTLINE_SCHEMA}
             return None
         project_images = project / "images"
         project_images.mkdir(exist_ok=True)
+        self._prune_invalid_project_images(project)
         if images_dir.is_dir():
             for path in images_dir.iterdir():
                 if not _file(path) or path.suffix.lower() not in _IMAGE_FORMATS:
@@ -814,10 +839,12 @@ SVG 中的图片只允许引用 {project.name}/images/ 中已有或本次获取�
                     continue
                 for path in sorted(directory.iterdir(), key=lambda item: item.name):
                     check_cancelled(event)
-                    if path.name in seen_names or not _file(path) or path.suffix.lower() not in _IMAGE_FORMATS:
+                    if path.name in seen_names:
                         continue
-                    with Image.open(path) as image:
-                        images.append({"filename": path.name, "width": image.width, "height": image.height})
+                    size = _verified_image_size(path)
+                    if size is None:
+                        continue
+                    images.append({"filename": path.name, "width": size[0], "height": size[1]})
                     seen_names.add(path.name)
             _write_json(workspace / "source_materials.json", {**_evidence(source), "images": images})
 
@@ -879,6 +906,7 @@ SVG 中的图片只允许引用 {project.name}/images/ 中已有或本次获取�
         existing_projects = _project_dirs(workspace)
         if len(existing_projects) == 1:
             candidate = existing_projects[0]
+            self._prune_invalid_project_images(candidate)
             mirror_images(candidate)
             existing_valid = self._inspect_valid_slides(candidate, roster, config.canvas_format)
             if existing_valid:
@@ -962,6 +990,7 @@ SVG 中的图片只允许引用 {project.name}/images/ 中已有或本次获取�
                 if len(projects) != 1:
                     raise
                 project, = projects
+                self._prune_invalid_project_images(project)
                 mirror_images(project, bridge)
                 if snapshots:
                     self._restore_broken_slides(project, snapshots, roster, config.canvas_format)
@@ -1243,6 +1272,7 @@ SVG 只可引用 images/ 中已有或本次获取的原图。
                             raise
                         check_cancelled(event)
                         self._validate_project(project)
+                        self._prune_invalid_project_images(project)
                         if bridge is not None:
                             bridge.mirror_to(project / "images")
                         for name, data in kept.items():

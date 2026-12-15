@@ -567,7 +567,9 @@ class PresentationJobs:
                     if preserved is not None:
                         _, valid_names = preserved
                         completed_pages = len(valid_names)
+                        staged_source_materials = meta.get("staged_source_materials")
                     else:
+                        staged_source_materials = None
                         for child in workspace.iterdir():
                             if child == images:
                                 continue
@@ -577,6 +579,7 @@ class PresentationJobs:
                                 shutil.rmtree(child)
                     status, stage, total_pages = "generating", "drawing", len(outline["slides"])
             else:
+                staged_source_materials = None
                 if workspace.is_symlink():
                     workspace.unlink()
                 else:
@@ -590,7 +593,7 @@ class PresentationJobs:
                     total_pages=total_pages, outline=outline, error_code="", user_message="",
                     download_ready=False, slides=slides, pptx_filename="", pptx_path="",
                     preview_paths={}, preview_hashes={}, revision_notice="", activity_log=[],
-                    run_started_at=_now(),
+                    staged_source_materials=staged_source_materials, run_started_at=_now(),
                 )
                 detail = self._launch(directory, meta, None)
         publish_snapshot(user_id)
@@ -1211,7 +1214,7 @@ class PresentationJobs:
         workspace = directory / "workspace"
         notebook_id = initial["notebook_id"]
         config = PresentationStyleConfig.model_validate(initial["style_config"])
-        materials = initial.get("source_materials")
+        materials = initial.get("staged_source_materials") or initial.get("source_materials")
         if source is None:
             try:
                 source = self._ask_state.answer_memory_source(initial["answer_id"])
@@ -1222,9 +1225,21 @@ class PresentationJobs:
                     raise PresentationGenerationError("answer_missing", "原回答已无法读取，请从问答记录重新发起生成。")
                 source = {**materials, "notebook_id": notebook_id}
 
+        persist_staged_materials = initial["status"] != "planning"
+
         def record_materials(citations: list[dict], new_image_count: int) -> None:
             nonlocal materials
-            materials = _merge_materials(materials, citations, new_image_count)
+            updated = _merge_materials(materials, citations, new_image_count)
+            if updated is materials:
+                return
+            materials = updated
+            if not persist_staged_materials:
+                return
+            with self._lock:
+                meta = _read(directory)
+                if meta is None or meta.get("deleted"):
+                    return
+                self._update(directory, meta, staged_source_materials=materials)
 
         if initial["status"] == "planning":
             plan = self._engine.plan
@@ -1252,6 +1267,7 @@ class PresentationJobs:
                 self._update(directory, meta, **planned, status="generating", stage="drawing",
                              outline_confirmed=True, slides=_initial_slides(outline, config))
             publish_snapshot(initial["user_id"])
+            persist_staged_materials = True
         else:
             outline = PresentationOutline.model_validate(initial["outline"])
         generate = self._engine.generate
@@ -1279,4 +1295,5 @@ class PresentationJobs:
             "preview_hashes": {},
             "slides": slides,
             "source_materials": materials,
+            "staged_source_materials": None,
         }
