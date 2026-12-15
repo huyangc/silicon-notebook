@@ -2168,6 +2168,9 @@ class Settings(BaseSettings):
     ppt_harness_idle_timeout_seconds: float = Field(
         300.0, gt=15.0, le=1800.0, validation_alias="PPT_HARNESS_IDLE_TIMEOUT_SECONDS",
     )
+    ppt_harness_max_continuations: int = Field(
+        3, ge=0, le=10, validation_alias="PPT_HARNESS_MAX_CONTINUATIONS",
+    )
     ppt_harness_model: str = Field("", validation_alias="PPT_HARNESS_MODEL")
     ppt_master_skill_dir: str = Field(
         "/Users/huzhifeng/workspace/ref/ppt-master/skills/ppt-master",

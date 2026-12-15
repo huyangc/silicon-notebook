@@ -73,6 +73,11 @@ class NotebookRetrievalBridge:
         return self._max_searches, self._max_images
 
     @property
+    def remaining_budget(self) -> tuple[int, int]:
+        with self._lock:
+            return max(0, self._max_searches - self._search_count), max(0, self._max_images - self._image_count)
+
+    @property
     def retrieved_citations(self) -> list[dict]:
         with self._lock:
             return list(self._citations.values())
