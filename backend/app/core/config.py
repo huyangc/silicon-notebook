@@ -2157,13 +2157,13 @@ class Settings(BaseSettings):
         "workspace-write", validation_alias="PPT_HARNESS_PERMISSION_MODE",
     )
     ppt_harness_timeout_seconds: float = Field(
-        2400.0, gt=30.0, le=7200.0, validation_alias="PPT_HARNESS_TIMEOUT_SECONDS",
+        3600.0, gt=30.0, le=7200.0, validation_alias="PPT_HARNESS_TIMEOUT_SECONDS",
     )
     ppt_harness_base_timeout_seconds: float = Field(
         300.0, ge=0.0, le=3600.0, validation_alias="PPT_HARNESS_BASE_TIMEOUT_SECONDS",
     )
     ppt_harness_per_slide_timeout_seconds: float = Field(
-        240.0, gt=0.0, le=1800.0, validation_alias="PPT_HARNESS_PER_SLIDE_TIMEOUT_SECONDS",
+        300.0, gt=0.0, le=1800.0, validation_alias="PPT_HARNESS_PER_SLIDE_TIMEOUT_SECONDS",
     )
     ppt_harness_idle_timeout_seconds: float = Field(
         300.0, gt=15.0, le=1800.0, validation_alias="PPT_HARNESS_IDLE_TIMEOUT_SECONDS",

@@ -43,6 +43,7 @@ from .engine import (
     reusable_slide_paths,
     slide_name,
 )
+from .materials import citation_identity
 from .notebook_bridge import NotebookRetrievalBridge
 
 _SAFE_ENV = ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR")
@@ -50,7 +51,7 @@ _POLL_SECONDS = 0.25
 _TERMINATE_GRACE_SECONDS = 2
 _WORKSPACE_SKILL_LINK = ".ppt-master"
 _BASE_GENERATION_TIMEOUT_SECONDS = 300.0
-_PER_SLIDE_TIMEOUT_SECONDS = 240.0
+_PER_SLIDE_TIMEOUT_SECONDS = 300.0
 _SINGLE_TASK_TIMEOUT_FLOOR_SECONDS = 600.0
 _STAGES = {"drawing": 0, "repairing": 1, "checking": 1, "exporting": 2}
 _OUTLINE_ERROR = "大纲规划返回格式未通过校验，建议减少目标页数或关闭演讲备注后重试。"
@@ -280,10 +281,25 @@ def _verified_image_size(path: Path) -> tuple[int, int] | None:
         with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), "rb") as source:
             with Image.open(source, formats=[_IMAGE_FORMATS[path.suffix.lower()]]) as image:
                 size = image.size
-                image.verify()
+                image.load()
         return size
     except (OSError, SyntaxError, Image.DecompressionBombError):
         return None
+
+
+def _merge_source_citations(source: dict, citations: list[dict]) -> dict:
+    if not citations:
+        return source
+    merged = list(source.get("citations", []))
+    seen = {citation_identity(citation) for citation in merged if isinstance(citation, dict)}
+    added = False
+    for citation in citations:
+        key = citation_identity(citation)
+        if key not in seen:
+            seen.add(key)
+            merged.append(citation)
+            added = True
+    return {**source, "citations": merged} if added else source
 
 
 def _project_allowed_images(images_dir: Path, slide_refs: list[str]) -> set[str]:
@@ -623,7 +639,7 @@ JSON 结构：{_OUTLINE_SCHEMA}
             )
             if rewrite and normalized != svg:
                 path.write_text(normalized, encoding="utf-8")
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             raise PresentationGenerationError(
                 "svg_draw_failed", f"第 {slide.page_number} 页的图形未通过校验，请调整该页内容后重试。",
             ) from None
@@ -659,7 +675,7 @@ JSON 结构：{_OUTLINE_SCHEMA}
                 svg, slide, canvas_format, _project_allowed_images(project / "images", slide.image_refs),
             )
             return True
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             return False
 
     @classmethod
@@ -983,6 +999,7 @@ SVG 中的图片只允许引用 {project.name}/images/ 中已有或本次获取�
             except PresentationGenerationError as exc:
                 if bridge is not None:
                     remaining_budget = bridge.remaining_budget
+                    source = _merge_source_citations(source, bridge.retrieved_citations)
                 if exc.code != "tool_timeout":
                     raise
                 check_cancelled(event)
@@ -1060,7 +1077,6 @@ SVG 中的图片只允许引用 {project.name}/images/ 中已有或本次获取�
 
         if not quality_checked:
             activity("")
->>>>>>> 6f2ce0b8a (feat(presentations): continue Harness generation from partial slides on timeout and retry)
         projects = _project_dirs(workspace)
         if len(projects) != 1:
             raise PresentationGenerationError("presentation_tool_failed", _RUN_ERROR)
@@ -1268,6 +1284,7 @@ SVG 只可引用 images/ 中已有或本次获取的原图。
                     except PresentationGenerationError as exc:
                         if bridge is not None:
                             remaining_budget = bridge.remaining_budget
+                            source = _merge_source_citations(source, bridge.retrieved_citations)
                         if exc.code != "tool_timeout":
                             raise
                         check_cancelled(event)
@@ -1333,7 +1350,6 @@ SVG 只可引用 images/ 中已有或本次获取的原图。
                                 )
                             continue
                         raise
->>>>>>> 6f2ce0b8a (feat(presentations): continue Harness generation from partial slides on timeout and retry)
             finally:
                 brief.unlink(missing_ok=True)
         if not quality_checked:

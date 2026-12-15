@@ -176,7 +176,7 @@ def test_harness_plan_reads_toml_and_filters_worker_environment(harness_presenta
         assert env["DEEPSEEK_API_KEY"] == _TEST_HARNESS_KEY
         assert env["PYTHONDONTWRITEBYTECODE"] == "1"
         assert env["DSH_PERMISSION_MODE"] == "workspace-write"
-        assert request["request_timeout_seconds"] == 2400.0
+        assert request["request_timeout_seconds"] == 3600.0
         assert request["idle_timeout_seconds"] == 300.0
         assert "parent-secret" not in env.values()
         assert Path(env["PYTHONPATH"]).name == "backend"
@@ -281,8 +281,8 @@ def test_harness_worker_uses_and_cleans_shared_skill_link(harness_presentation, 
 
 
 @pytest.mark.parametrize(("ceiling", "slides", "budget"), [
-    (2400.0, None, 2400.0), (2400.0, 0, 2400.0), (2400.0, 1, 600.0), (2400.0, 5, 1500.0),
-    (2400.0, 10, 2400.0), (4800.0, 15, 3900.0), (5.0, 15, 5.0),
+    (3600.0, None, 3600.0), (3600.0, 0, 3600.0), (3600.0, 1, 600.0), (3600.0, 5, 1800.0),
+    (3600.0, 12, 3600.0), (5400.0, 15, 4800.0), (5.0, 15, 5.0),
 ])
 def test_harness_timeout_is_bounded_by_configured_ceiling(harness_presentation, ceiling, slides, budget):
     job = harness_presentation
@@ -3378,3 +3378,105 @@ def test_harness_retry_preserves_staged_retrieval_citations_and_image_count(worl
     assert done["download_ready"] is True
     assert done["source_materials"]["image_count"] == 1
     assert any(c["quoted_span"] == "超时前检索到的关键数据" for c in done["source_materials"]["citations"])
+
+
+def test_harness_continuation_rejects_truncated_jpeg_and_deeply_nested_svg(harness_presentation, monkeypatch):
+    job = harness_presentation
+    buffer = io.BytesIO()
+    Image.new("RGB", (64, 64), "crimson").save(buffer, format="JPEG")
+    full_jpeg = buffer.getvalue()
+    truncated_jpeg = full_jpeg[: len(full_jpeg) // 2]
+
+    project = job.adapter.init_workspace(job.workspace, "presentation", job.config.canvas_format)
+    (project / "images" / "photo.jpg").write_bytes(truncated_jpeg)
+    (project / "svg_output" / slide_name(job.outline.slides[0])).write_text(
+        _harness_svg(job.outline.slides[0]), encoding="utf-8",
+    )
+    (project / "svg_output" / slide_name(job.outline.slides[1])).write_text(
+        _harness_svg(job.outline.slides[1], '<image href="../images/photo.jpg" width="20" height="12" />'),
+        encoding="utf-8",
+    )
+    engine = job.engine(lambda *_args: "完成")
+    preserved = engine.prepare_resumable_workspace(job.workspace, job.config, job.outline)
+    assert preserved is not None
+    _, valid_names = preserved
+    assert valid_names == {slide_name(job.outline.slides[0])}
+    assert not (project / "images" / "photo.jpg").exists()
+    assert not (project / "svg_output" / slide_name(job.outline.slides[1])).exists()
+
+    # Deeply nested SVG raising RecursionError during validation must be treated as invalid, not crash retry.
+    from app.services.presentations import harness_engine as he
+
+    original_validate = he._normalize_and_validate_svg
+    target_slide_title = job.outline.slides[1].title
+
+    def validate_with_recursion(svg, slide, canvas, images):
+        if slide.title == target_slide_title:
+            raise RecursionError("maximum recursion depth exceeded")
+        return original_validate(svg, slide, canvas, images)
+
+    (project / "svg_output" / slide_name(job.outline.slides[1])).write_text(
+        _harness_svg(job.outline.slides[1]), encoding="utf-8",
+    )
+    monkeypatch.setattr(he, "_normalize_and_validate_svg", validate_with_recursion)
+    preserved = engine.prepare_resumable_workspace(job.workspace, job.config, job.outline)
+    assert preserved is not None
+    assert preserved[1] == {slide_name(job.outline.slides[0])}
+    assert not (project / "svg_output" / slide_name(job.outline.slides[1])).exists()
+
+
+def test_harness_automatic_continuation_carries_retrieved_citations(harness_presentation, monkeypatch):
+    job = harness_presentation
+    retrieved = [{
+        "label": "[8]", "source_id": "src-c1", "element_id": "el-c1",
+        "source_file_name": "补充来源.pdf", "location_label": "第 2 页", "quoted_span": "第一轮查到的引文",
+    }]
+
+    class _FakeBridge:
+        def __init__(self, citations):
+            self.budget = (4, 6)
+            self.remaining_budget = (3, 6)
+            self.retrieved_citations = list(citations)
+            self.fetched_images = []
+            self.socket_path = job.workspace / "fake.sock"
+            self.token = "tok"
+            self.suspend_model_slot = None
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            return None
+
+        def mirror_to(self, _dir):
+            return False
+
+    round_count = 0
+    bridges = [_FakeBridge(retrieved), _FakeBridge([])]
+
+    def run(_request, _env, _event, _activity):
+        nonlocal round_count
+        round_count += 1
+        if round_count == 1:
+            project = job.adapter.init_workspace(job.workspace, "presentation", job.config.canvas_format)
+            (project / "svg_output" / slide_name(job.outline.slides[0])).write_text(
+                _harness_svg(job.outline.slides[0]), encoding="utf-8",
+            )
+            raise PresentationGenerationError("tool_timeout", "超时")
+        materials = json.loads((job.workspace / "source_materials.json").read_text(encoding="utf-8"))
+        assert any(c.get("quoted_span") == "第一轮查到的引文" for c in materials["citations"])
+        project = job.workspace / "presentation"
+        (project / "svg_output" / slide_name(job.outline.slides[1])).write_text(
+            _harness_svg(job.outline.slides[1]), encoding="utf-8",
+        )
+        return "完成"
+
+    engine = job.engine(run)
+    monkeypatch.setattr(engine, "_notebook_bridge", lambda *args, **kwargs: bridges.pop(0))
+    path, previews = engine.generate(
+        job.workspace, job.source, job.config, job.outline, job.event, lambda *_a, **_kw: None,
+        notebook_id="nb-1", user_id="u-1",
+    )
+    assert round_count == 2
+    assert previews.keys() == {1, 2}
+    assert len(Presentation(path).slides) == 2

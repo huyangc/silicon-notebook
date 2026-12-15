@@ -677,9 +677,9 @@ Harness 使用 `model-services.toml` 中分配给 `report_section` 的服务地�
 `ppt-master` Skill。`PPT_HARNESS_PERMISSION_MODE` 默认 `workspace-write`，保持 Harness 工作区沙箱启用；
 如宿主沙箱阻止访问共享 Skill 或笔记本检索套接字，管理员可显式设为 `danger-full-access`。两种模式都关闭审批提示。
 
-`PPT_HARNESS_TIMEOUT_SECONDS` 是每次运行的总时长上限，默认 2,400 秒，最高可设为 7,200 秒。
+`PPT_HARNESS_TIMEOUT_SECONDS` 是每次运行的总时长上限，默认 3,600 秒，最高可设为 7,200 秒。
 生成和修改文稿框架时，会按 `PPT_HARNESS_BASE_TIMEOUT_SECONDS`（默认 300 秒）与每页
-`PPT_HARNESS_PER_SLIDE_TIMEOUT_SECONDS`（默认 240 秒）计算分页预算，并受总时长上限约束。
+`PPT_HARNESS_PER_SLIDE_TIMEOUT_SECONDS`（默认 300 秒）计算分页预算，并受总时长上限约束。
 `PPT_HARNESS_IDLE_TIMEOUT_SECONDS` 默认 300 秒。连续达到该时长都没有心跳、工具活动或预期 SVG 文件更新时，
 运行会提前结束。空闲预算受本次运行的总时长预算约束。`PPT_HARNESS_MAX_CONTINUATIONS` 控制单次绘制或框架调整超时后的自动续跑轮数（默认 3，可设为 0 至 10）；每轮仅在上轮有新页面完成或质量错误减少时继续。
 

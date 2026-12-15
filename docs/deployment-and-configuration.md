@@ -842,10 +842,10 @@ environment and a shared workspace link. `PPT_HARNESS_PERMISSION_MODE` defaults 
 set it to `danger-full-access` when host sandboxing blocks access to the shared skill or
 notebook retrieval socket. Approval prompts are disabled in both modes.
 
-`PPT_HARNESS_TIMEOUT_SECONDS` is the hard ceiling for a run and defaults to 2,400 seconds.
+`PPT_HARNESS_TIMEOUT_SECONDS` is the hard ceiling for a run and defaults to 3,600 seconds.
 It can be raised to 7,200 seconds. Generation and framework changes compute a page-based
 budget within that ceiling using `PPT_HARNESS_BASE_TIMEOUT_SECONDS` (default 300 seconds)
-plus `PPT_HARNESS_PER_SLIDE_TIMEOUT_SECONDS` (default 240 seconds) per drawn slide.
+plus `PPT_HARNESS_PER_SLIDE_TIMEOUT_SECONDS` (default 300 seconds) per drawn slide.
 `PPT_HARNESS_IDLE_TIMEOUT_SECONDS` defaults to 300 seconds and ends a run after that long
 without a heartbeat, tool activity, or progress writing an expected SVG. The idle budget
 is capped by the run's total budget. `PPT_HARNESS_MAX_CONTINUATIONS` sets the maximum
